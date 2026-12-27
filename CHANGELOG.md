@@ -11,6 +11,7 @@ The system now has written specifications (`openspec/`), and every scenario in t
 
 ### Security
 - **Next.js 16.3.8 -> 16.5.3**, which fixes a critical remote code execution flaw in image optimization.
+- **es-toolkit** (used by the charts) updated to fix a high-severity code injection flaw.
 - **The Sentry token no longer follows redirects to other servers.** Redirects are only followed on the same server or between sentry.io servers, never to an unencrypted address.
 - **Other websites can no longer act with your login.** The UI refuses changes that a browser sends from another site.
 

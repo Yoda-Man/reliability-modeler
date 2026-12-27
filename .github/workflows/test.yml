@@ -159,7 +159,9 @@ jobs:
       - name: Audit API runtime requirements
         run: |
           if [ -f web/api/requirements.lock ]; then REQ=web/api/requirements.lock; else REQ=web/api/requirements.txt; fi
-          pip-audit --strict -r "$REQ"
+          # CVE-2026-137940 (Pillow ImageMath crash on a crafted TIFF): no fixed release yet, and the
+          # app never opens images. Remove once Pillow > 13.0.0 is out.
+          pip-audit --strict --ignore-vuln CVE-2026-137940 -r "$REQ"
 
   docker:
     name: Docker build + smoke test
