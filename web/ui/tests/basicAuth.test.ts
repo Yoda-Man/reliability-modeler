@@ -65,6 +65,7 @@ describe('checkBasicAuth', () => {
 });
 
 describe('isAuthExempt', () => {
+  // spec: access-control/Public route
   it('exempts only /healthz', () => {
     expect(isAuthExempt('/healthz')).toBe(true);
     expect(isAuthExempt('/healthz/x')).toBe(false);

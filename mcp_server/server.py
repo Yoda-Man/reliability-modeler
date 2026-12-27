@@ -163,8 +163,8 @@ def _analysis_id(analysis_id: str) -> str:
 @mcp.tool()
 def list_keystone_failures(analysis_id: str = "latest", limit: int = 10) -> dict:
     """Failure categories of one analysis (default: the newest) ranked by PageRank in the failure
-    network. Keystone (top 20% and above average) categories trigger the most downstream failures, so fixing them
-    helps most; bridges link otherwise separate failure clusters. Follow up with
+    network. Keystone (top 20% and above average) categories fail together with many others, so they are
+    good places to look first; bridges link otherwise separate groups. Links show co-occurrence, not cause. Follow up with
     get_failure_context(category) to see the stack traces behind a category."""
     aid = _analysis_id(analysis_id)
     query = ("query($id: String!, $n: Int) { keystoneCategories(analysisId: $id, limit: $n) "

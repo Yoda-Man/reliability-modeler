@@ -8,7 +8,7 @@ import type { TrendRun, TrendsResponse, TrendDirection } from '@/lib/types';
 import ErrorState from './ErrorState';
 
 function formatNumber(value: unknown): string {
-    return typeof value === 'number' ? value.toFixed(4) : String(value ?? '');
+    return typeof value === 'number' ? Number(value.toPrecision(3)).toString() : String(value ?? '');
 }
 
 interface TrendView {
@@ -68,7 +68,7 @@ export default function TrendsView() {
         if (!view) return [];
         return view.runs.map((r, i) => ({
             index: i + 1,
-            label: r.date?.slice(0, 16) || `Run ${i + 1}`,
+            label: r.date?.slice(5, 16) || `Run ${i + 1}`,
             mtbf: r.mtbf_hours,
             failureRate: r.failure_rate_per_hour,
             totalFailures: r.total_failures,
@@ -132,6 +132,7 @@ export default function TrendsView() {
         );
     }
 
+    const comparable = view.trend !== 'single_run' && view.trend !== 'insufficient_data';
     const trendIcon = view.trend === 'improving'
         ? <TrendingUp className="w-5 h-5 text-emerald-400" />
         : view.trend === 'degrading'
@@ -155,7 +156,9 @@ export default function TrendsView() {
                 <div className="flex items-center space-x-2 px-4 py-2 rounded-xl bg-slate-900/50 border border-slate-800">
                     {trendIcon}
                     <span className={`text-sm font-semibold ${trendColor}`}>
-                        MTBF {trendLabel} ({(view.mtbf_change_pct ?? 0) > 0 ? '+' : ''}{view.mtbf_change_pct ?? 0}%)
+                        {comparable
+                            ? `MTBF ${trendLabel} (${(view.mtbf_change_pct ?? 0) > 0 ? '+' : ''}${view.mtbf_change_pct ?? 0}%)`
+                            : 'No verdict yet: these runs were measured differently and cannot be compared'}
                     </span>
                 </div>
                 </div>
@@ -207,7 +210,7 @@ export default function TrendsView() {
                     <thead>
                         <tr className="border-b border-slate-800 bg-slate-950/30">
                             <th className="px-6 py-3 text-xs font-bold text-slate-500 uppercase tracking-widest">Date</th>
-                            <th className="px-6 py-3 text-xs font-bold text-slate-500 uppercase tracking-widest">File</th>
+                            <th className="px-6 py-3 text-xs font-bold text-slate-500 uppercase tracking-widest">Source</th>
                             <th className="px-6 py-3 text-xs font-bold text-slate-500 uppercase tracking-widest">Failures</th>
                             <th className="px-6 py-3 text-xs font-bold text-slate-500 uppercase tracking-widest">MTBF</th>
                             <th className="px-6 py-3 text-xs font-bold text-slate-500 uppercase tracking-widest">Rate</th>

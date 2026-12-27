@@ -205,7 +205,7 @@ class TestHealth:
     def test_degraded_without_sentry_token(self, client):
         body = client.get("/health").json()
         assert body["status"] == "degraded"
-        assert body["version"] == "2.16.0"
+        assert body["version"] == "2.17.0"
         assert body["checks"] == {"output_writable": True, "config_readable": True,
                                   "sentry_token_configured": False}
         assert body["timestamp"].endswith("+00:00")
@@ -234,7 +234,7 @@ class TestHealth:
 
     def test_version_single_source(self, api_module):
         import modeler
-        assert api_module.app.version == modeler.__version__ == "2.16.0"
+        assert api_module.app.version == modeler.__version__ == "2.17.0"
 
 
 class TestMetrics:
@@ -281,6 +281,7 @@ class TestConfig:
         assert client.get("/config").json()["content"] == content
         assert not [p for p in isolated_dirs["config"].iterdir() if p.name.endswith(".tmp")]
 
+    # spec: analysis-settings/Setting saved
     def test_post_settings_persists(self, client, isolated_dirs):
         settings = {"multi_label": True, "optimization_method": "TNC", "tolerance": 1e-4}
         assert client.post("/config", json={"settings": settings}).status_code == 200
@@ -318,6 +319,7 @@ class TestConfig:
         big = "A [b]\n" * 50000  # 300 KB > 256 KiB limit, < 1 MiB body limit
         _assert_detail(client.post("/config", json={"content": big}), 422)
 
+    # spec: analysis-settings/Unreadable settings
     def test_corrupt_settings_file_falls_back(self, client, isolated_dirs):
         (isolated_dirs["config"] / "settings.json").write_text("{nope")
         assert client.get("/config").json()["settings"]["optimization_method"] == "L-BFGS-B"
@@ -331,6 +333,7 @@ class TestConfig:
         (isolated_dirs["config"] / "fault_categories.conf").unlink()
         assert client.get("/config").json()["content"] == ""
 
+    # spec: analysis-settings/Storage refuses the change
     def test_save_failure_returns_500(self, api_module, client, monkeypatch):
         def fail(*_a, **_k):
             raise OSError("disk full")
@@ -618,6 +621,7 @@ class TestIngestPipeline:
         assert list((isolated_dirs["output"] / "temp_plots").iterdir()) == []
         assert 'rm_analyses_total{result="error"}' in client.get("/metrics").text
 
+    # spec: analysis-settings/Analysis uses the settings
     def test_settings_applied(self, api_module, client, sentry_token, monkeypatch):
         client.post("/config", json={"settings": {"multi_label": True, "optimization_method": "TNC",
                                                   "tolerance": 1e-5}})
@@ -702,6 +706,7 @@ class TestFailureContext:
         monkeypatch.setattr(api_module, "get_event_context", fail)
         _assert_detail(client.get(f"/analyses/{self.AID}/context", params={"category": "Database"}), 502)
 
+    # spec: issue-insights/Unknown category
     def test_unknown_category_lists_available(self, client, isolated_dirs):
         self._store(isolated_dirs)
         detail = _assert_detail(client.get(f"/analyses/{self.AID}/context", params={"category": "Nope"}), 404)
@@ -779,6 +784,7 @@ class TestAgentInsights:
         assert body["analysis_id"] == self.AID and [i["group_id"] for i in body["issues"]] == ["1"]
         assert "sample_event_id" not in body["issues"][0]
 
+    # spec: issue-insights/Analysis without event data
     def test_issues_missing_for_old_analyses(self, client, isolated_dirs):
         d = isolated_dirs["output"] / "samples"
         d.mkdir(parents=True, exist_ok=True)
@@ -1051,7 +1057,7 @@ class TestLogsAndTrends:
         assert api_module._mtbf_and_rate(10, 20.0) == (2.0, 0.5)
         assert api_module._mtbf_and_rate(1, 20.0) == (None, None)
         assert api_module._mtbf_and_rate(10, 0) == (None, None)
-        assert api_module._mtbf_and_rate("x", 5) == (None, None)
+        assert api_module._mtbf_and_rate(None, None) == (None, None)
 
     # spec: analysis-history/Expired results
     def test_prune(self, api_module, client, isolated_dirs):
@@ -1138,7 +1144,7 @@ class TestReport:
         for aid in ("AN-20260101-000000", "AN-20260101-000000-a1b2c3"):
             _write_log(out, aid, 12, 24.0)
             html = client.get(f"/report/{aid}/html").json()["html"]
-            assert aid in html and "UTC" in html and "2.16.0" in html
+            assert aid in html and "UTC" in html and "2.17.0" in html
             assert "data:image/png" not in html
 
     # spec: analysis-history/Report
@@ -1146,7 +1152,7 @@ class TestReport:
         out = isolated_dirs["output"]
         _write_log(out, "AN-20260101-000000", 12, 24.0)
         html = client.get("/report/AN-20260101-000000/html").json()["html"]
-        assert ">2.00h<" in html and ">0.50/h<" in html
+        assert ">2.00h<" in html and ">0.5/h<" in html
         _write_log(out, "AN-20260102-000000", 1, 0.0)
         html = client.get("/report/AN-20260102-000000/html").json()["html"]
         assert html.count('class="value">n/a<') == 2 and html.count("<strong>n/a</strong>") == 2
@@ -1243,7 +1249,7 @@ def test_uvicorn_style_import_from_web_api_dir(tmp_path):
         cwd=REPO_ROOT / "web" / "api", env=env, capture_output=True, text=True, timeout=120,
     )
     assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip().endswith("2.16.0")
+    assert proc.stdout.strip().endswith("2.17.0")
 
 
 def test_import_refused_without_key(tmp_path):

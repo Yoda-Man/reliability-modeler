@@ -20,7 +20,7 @@ It is a thin client of the running stack. Every call goes through the UI proxy (
 | `run_analysis(org, project, days, future_hours)` | Pulls 1–90 days of Sentry events and fits models (up to ~4 min). `truncated: true` means a project hit the per-project event cap |
 | `graphql(query)` | Failure graph, keystone categories and cascade chains per analysis (read-only schema) |
 
-Plots (base64 PNG) and the raw graph dump are stripped from results to keep agent context small.
+Categories are linked by co-occurrence and order; that is a lead, not proof of cause. Plots (base64 PNG) and the raw graph dump are stripped from results to keep agent context small.
 
 ## Setup
 

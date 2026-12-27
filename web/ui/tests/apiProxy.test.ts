@@ -45,6 +45,7 @@ describe('request id', () => {
 });
 
 describe('method allowlist', () => {
+  // spec: access-control/Unsupported method
   it('allows only GET and POST', () => {
     expect(isAllowedMethod('GET')).toBe(true);
     expect(isAllowedMethod('post')).toBe(true);
@@ -126,6 +127,7 @@ describe('error shape', () => {
 });
 
 describe('response headers', () => {
+  // spec: access-control/Extra headers
   it('forwards only the allowlisted headers', () => {
     const out = pickResponseHeaders(new Headers({
       'content-type': 'image/png',

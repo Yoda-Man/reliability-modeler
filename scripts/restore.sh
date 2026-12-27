@@ -8,7 +8,7 @@
 #   docker compose up -d
 #
 # Environment:
-#   COMPOSE_PROJECT_NAME  target compose project (default: repo directory name)
+#   COMPOSE_PROJECT_NAME  target compose project (default: the value in .env, else the repository directory name)
 
 set -euo pipefail
 
@@ -20,6 +20,9 @@ ASSUME_YES="${2:-}"
 [ -f "${ARCHIVE_ARG}" ] || { echo "ERROR: archive not found: ${ARCHIVE_ARG}" >&2; exit 1; }
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -z "${COMPOSE_PROJECT_NAME:-}" ] && [ -f "${REPO_ROOT}/.env" ]; then  # compose reads it from .env too
+  COMPOSE_PROJECT_NAME="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "${REPO_ROOT}/.env" | tail -1 | tr -d "\"' \r")"
+fi
 PROJECT="${COMPOSE_PROJECT_NAME:-$(basename "${REPO_ROOT}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')}"
 HELPER_IMAGE="${HELPER_IMAGE:-busybox:1.37}"
 APP_UID=10001   # appuser in the API image

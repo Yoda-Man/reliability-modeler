@@ -5,6 +5,35 @@ All notable changes to the **Reliability Modeler** project will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.17.0] - 2026-12-27
+
+The specifications now also cover settings, backups, deployment, history, network queries and the documents themselves. 2.16.0 was never published to Docker Hub, so upgrading from 2.15.0 brings the changes of both.
+
+### Fixed: figures
+- **Trends** no longer call runs "Stable (0%)" when they were measured differently and cannot be compared.
+- The change in failure rate is computed from unrounded figures. MTBF from 2,000 h to 4,000 h was reported as 20% fewer failures; it is 50%.
+- The MTBF chart includes the newest failures.
+- The risk landscape leaves out categories whose centrality is unknown, instead of placing them at 0.01.
+- The failure rate is right for periods under one hour, MTBF is N/A for a single failure, and small rates and shares no longer show as 0.
+
+### Fixed: reliability
+- One damaged record no longer breaks history, trends, briefs or reports. Its unusable figures are left out.
+- Archived text can no longer put HTML into a report.
+- A taxonomy line without a name or keywords is refused with its line number. It was accepted and then ignored.
+- Removing old results accepts 7 to 36,500 days; huge values caused an internal error.
+- Invented HTTP methods can no longer grow the metrics without limit.
+- `backup.sh` and `restore.sh` use `COMPOSE_PROJECT_NAME` from `.env`, as Compose does.
+- The archive returns to the last page that exists after runs expire, and old Sentry list errors disappear.
+- Settings, search and page buttons have names for screen readers.
+
+### Changed
+- The failure network is described as categories that occur together or follow one another. It never showed cause, and the text no longer says so.
+- GraphQL `graphJson` nodes carry `isKeystone` and `isBridge`.
+
+### Documentation
+- Every document and in-app page was checked against the code. Among the corrections: error messages that do not exist, wrong causes for "No failure events found", a "Certification Ready V2.8.0" label, and a privacy page that did not mention connected AI agents.
+- Tests now compare the documents with the code: versions, settings and defaults, routes, agent tools, make targets and links.
+
 ## [2.16.0] - 2026-12-22
 
 The system now has written specifications (`openspec/`), and every scenario in them is tied to a test. Writing them exposed the defects below, none of which the previous 310 tests caught. **Upgrade soon: this release fixes security issues.**

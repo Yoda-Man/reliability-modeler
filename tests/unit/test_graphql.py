@@ -113,6 +113,7 @@ def _keystone_sample():
     return [("2025-01-01T00:00:00", i * 10.0, cats, "") for i, cats in enumerate(pairs)]
 
 
+# spec: failure-network/Recurring keystone
 def test_cross_analysis_keystone_frequency():
     """Categories that are keystone in multiple analyses should rank first."""
     # Two analyses that both have 'Database' as a keystone category

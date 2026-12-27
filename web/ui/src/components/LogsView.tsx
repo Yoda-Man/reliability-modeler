@@ -23,6 +23,11 @@ export default function LogsView() {
         apiJson<LogsResponse>(`/logs?limit=${PAGE_SIZE}&offset=${requestedOffset}`, {}, 'Failed to load analysis archive')
             .then(json => {
                 if (cancelled) return;
+                if (json.logs.length === 0 && json.total > 0 && requestedOffset > 0) {
+                    // Runs expired since this page was opened: show the last page that still has some.
+                    setRequestedOffset(Math.min(requestedOffset - PAGE_SIZE, Math.floor((json.total - 1) / PAGE_SIZE) * PAGE_SIZE));
+                    return;
+                }
                 setData(json);
                 setOffset(requestedOffset);
                 setError(null);
@@ -48,7 +53,7 @@ export default function LogsView() {
     const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
 
     const filteredLogs = data.logs.filter(log =>
-        log.file.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (log.file ?? '').toLowerCase().includes(searchQuery.toLowerCase()) ||
         log.id.toLowerCase().includes(searchQuery.toLowerCase())
     );
 
@@ -86,6 +91,7 @@ export default function LogsView() {
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
                     <input
                         type="text"
+                        aria-label="Search this page"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         placeholder="Search this page..."
@@ -101,7 +107,7 @@ export default function LogsView() {
                             <tr className="border-b border-slate-800 bg-slate-950/30">
                                 <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-widest">ID</th>
                                 <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-widest">Date</th>
-                                <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-widest">Filename</th>
+                                <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-widest">Source</th>
                                 <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-widest">Failures</th>
                                 <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-widest">Status</th>
                             </tr>
@@ -113,17 +119,17 @@ export default function LogsView() {
                                     <td className="px-6 py-4">
                                         <div className="flex items-center text-sm text-slate-300">
                                             <Calendar className="w-3 h-3 mr-2 text-slate-500" />
-                                            {log.date}
+                                            {log.date || 'n/a'}
                                         </div>
                                     </td>
                                     <td className="px-6 py-4">
                                         <div className="flex items-center text-sm text-slate-300">
                                             <FileText className="w-3 h-3 mr-2 text-slate-500" />
-                                            {log.file}
+                                            {log.file || 'n/a'}
                                         </div>
                                     </td>
                                     <td className="px-6 py-4 text-xs text-slate-500 font-medium">
-                                        {log.summary.total_failures} events
+                                        {log.summary?.total_failures != null ? `${log.summary.total_failures} events` : 'n/a'}
                                     </td>
                                     <td className="px-6 py-4">
                                         <span className={`
@@ -164,6 +170,7 @@ export default function LogsView() {
                     </span>
                     <div className="flex space-x-2">
                         <button
+                            aria-label="Previous page"
                             onClick={() => fetchLogs(Math.max(0, offset - PAGE_SIZE))}
                             disabled={offset === 0}
                             className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-400 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
@@ -171,6 +178,7 @@ export default function LogsView() {
                             <ChevronLeft className="w-4 h-4" />
                         </button>
                         <button
+                            aria-label="Next page"
                             onClick={() => fetchLogs(offset + PAGE_SIZE)}
                             disabled={offset + PAGE_SIZE >= data.total}
                             className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-400 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors"

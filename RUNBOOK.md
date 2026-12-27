@@ -18,7 +18,7 @@ All commands run from the repository (or deployment) directory containing `docke
 cp .env.example .env && chmod 600 .env
 openssl rand -hex 32          # paste as RELIABILITY_API_KEY
 openssl rand -base64 24       # paste as UI_PASSWORD (or choose one)
-# optionally set SENTRY_AUTH_TOKEN (or connect a token later on the Sentry page) and pin IMAGE_TAG=2.16.0
+# optionally set SENTRY_AUTH_TOKEN (or connect a token later on the Sentry page) and pin IMAGE_TAG=2.17.0
 docker compose pull
 docker compose up -d
 docker compose ps             # wait for api and ui to be "healthy" (about 30 s)
@@ -29,7 +29,7 @@ Verify:
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' http://localhost:3000/healthz            # 200
 curl -s -o /dev/null -w '%{http_code}\n' http://localhost:3000/                   # 401 (login required)
-curl -s -u admin:"<UI_PASSWORD>" http://localhost:3000/api/health                 # {"status":"ok",...,"version":"2.16.0"}
+curl -s -u admin:"<UI_PASSWORD>" http://localhost:3000/api/health                 # {"status":"ok",...,"version":"2.17.0"}
 ```
 
 `degraded` means no Sentry token is connected yet: paste one on the Sentry page, or set `SENTRY_AUTH_TOKEN`. Then open http://localhost:3000, log in, and run a Sentry analysis.
@@ -92,7 +92,7 @@ IMAGE_TAG=2.8.1 docker compose -f docker-compose.2.8.yml up -d
 |--------|-------|--------|
 | `RELIABILITY_API_KEY` | 1. `openssl rand -hex 32` 2. update `.env` 3. `docker compose up -d --force-recreate api ui` (both services must get the new value together) 4. update any external caller (e.g. metrics scraper) | Requests in flight during the ~30 s recreate fail; UI shows API errors until both are up |
 | `UI_PASSWORD` / `UI_USERNAME` | 1. update `.env` 2. `docker compose up -d --force-recreate ui` 3. tell users | Users are prompted to log in again |
-| Sentry token (connected in the UI) | Sentry page → paste the new token → **Replace** (it is checked before saving). Then revoke the old token in Sentry |
+| Sentry token (connected in the UI) | Sentry page → paste the new token → **Replace** (it is checked before saving). Then revoke the old token in Sentry | None |
 | `SENTRY_AUTH_TOKEN` | 1. create the new token in Sentry (`event:read`, `project:read`, `org:read`) 2. update `.env` 3. `docker compose up -d --force-recreate api` 4. check `/api/health` shows `sentry_token_configured: true` 5. revoke the old token in Sentry | Ingest unavailable during recreate |
 | Docker Hub token (CI) | Create a new access token, update the `DOCKERHUB_TOKEN` repository secret, revoke the old one | None |
 
@@ -100,7 +100,7 @@ After a suspected leak: rotate all three, review `docker compose logs api` for u
 
 ## 5. Backup and restore
 
-What is backed up: the `output_data` (archives, analyses, plots) and `config_data` (taxonomy, settings) volumes. `.env` is **not** included; store it in your secret manager.
+What is backed up: the `output_data` (archives, analyses, event samples, plots) and `config_data` (taxonomy, settings, and a Sentry token connected in the UI) volumes. Keep archives private: they can contain that token. `.env` is **not** included; store it in your secret manager.
 
 ```bash
 ./scripts/backup.sh                    # -> ./backups/reliability-modeler-<project>-<UTC stamp>.tar.gz
@@ -119,17 +119,18 @@ docker compose up -d
 
 Before asking for confirmation, `restore.sh` checks the whole archive (gzip integrity, full tar listing, both `output/` and `config/` present) and aborts without touching the volumes if it is truncated or incomplete. It then extracts into a staging directory and only replaces the volume contents once extraction succeeded.
 
-If you run the stack under a non-default compose project name, set `COMPOSE_PROJECT_NAME` for both scripts. Test a restore at least once per quarter (restore into a throwaway project: `COMPOSE_PROJECT_NAME=rm-restore-test ./scripts/restore.sh <archive> -y`).
+Both scripts use the compose project name from the `COMPOSE_PROJECT_NAME` variable, then from `.env`, then the directory name. Test a restore at least once per quarter (restore into a throwaway project: `COMPOSE_PROJECT_NAME=rm-restore-test ./scripts/restore.sh <archive> -y`).
 
 ## 6. Common failures
 
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
 | `docker compose up` errors "required variable RELIABILITY_API_KEY/UI_PASSWORD is missing" | `.env` incomplete | Set the variable in `.env` (see section 1) |
+| API container exits immediately, log names a setting that "must be an integer" | A number in `.env` is not valid | Correct the named setting and recreate `api` |
 | Browser keeps asking for a password / 401 on every page | Wrong UI credentials | Check `UI_USERNAME`/`UI_PASSWORD` in `.env`; recreate `ui` after changing them |
 | UI loads but every API call fails with 401 "Invalid or missing API key" | UI and API have different `RELIABILITY_API_KEY` (one service not recreated after rotation) | `docker compose up -d --force-recreate api ui` |
-| Every UI request returns 503 "UI_PASSWORD not configured" | `UI_PASSWORD` empty in the UI container | Set it in `.env`, recreate `ui` |
-| API container exits immediately, log says API key required | `RELIABILITY_API_KEY` empty | Set it; never use `ALLOW_INSECURE_NO_AUTH` outside local dev |
+| Every UI page returns 503 "UI_PASSWORD not configured" | `UI_PASSWORD` empty in the UI container | Set it in `.env`, recreate `ui` |
+| API container exits immediately, log says `RELIABILITY_API_KEY is not set` | `RELIABILITY_API_KEY` empty | Set it; never use `ALLOW_INSECURE_NO_AUTH` outside local dev |
 | `/health` 200 `degraded`, `sentry_token_configured: false` | No Sentry token | Connect one on the Sentry page, or set `SENTRY_AUTH_TOKEN` and recreate `api` |
 | Sentry 403 "denied access" | Organization token (`sntrys_`) or missing scopes | Use a personal or integration token with `event:read`, `project:read`, `org:read` |
 | `/health` 503 `error`, `config_readable: false` | `config_data` volume missing/corrupt or wrong ownership | `docker compose exec api ls -l /app/config`; files must be readable by uid 10001. Restore config from backup, or remove the bad file to re-seed defaults |
@@ -162,7 +163,7 @@ To correlate a user report: ask for the `X-Request-ID` response header (browser 
 
 ## 9. Release procedure
 
-1. Bump `__version__` in `modeler/__init__.py` and `"version"` in `web/ui/package.json`.
+1. Bump `__version__` in `modeler/__init__.py`, the version in `web/ui/package.json` (`npm version <version> --no-git-tag-version`) and in the documents. `make test-python` names every place that was missed.
 2. Add a dated entry at the top of `CHANGELOG.md` (newest first, mark breaking changes).
 3. Make sure CI is green on `main` (tests, audits, Docker smoke test). Optionally locally: `make test build smoke`.
 4. Commit, then tag: `git tag v<version> && git push origin v<version>`.
@@ -170,4 +171,5 @@ To correlate a user report: ask for the `X-Request-ID` response header (browser 
    - **CI**: the tag push triggers `.github/workflows/release.yml` (requires repository secrets `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`; it fails if the tag does not match `__version__`, and runs the full test suite before pushing), or run it manually from the Actions tab (only from `main` or a `v*` tag; other branches are refused); or
    - **Locally**: `docker login && make push` (asks for confirmation; other namespace: `make push DOCKERHUB_USERNAME=<you>`).
 6. Verify: `docker buildx imagetools inspect trustaldo/reliability-modeler-api:<version>` lists both platforms.
-7. Deploy with the upgrade procedure (section 2).
+7. Update the Docker Hub pages: `make hub-docs` (asks for a Docker Hub access token; the images on the page come from `main`).
+8. Deploy with the upgrade procedure (section 2).

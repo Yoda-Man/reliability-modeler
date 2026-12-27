@@ -24,7 +24,7 @@ export default function AboutView() {
                     </p>
 
                     <div className="flex items-center space-x-6 mb-12">
-                        <SocialLink href="https://github.com/Yoda-Man/" icon={<Github size={20} />} label="GitHub" />
+                        <SocialLink href="https://github.com/Yoda-Man/reliability-modeler" icon={<Github size={20} />} label="GitHub" />
                         <div className="h-4 w-[1px] bg-slate-800" />
                         <SocialLink href="http://www.workforceanalytics.co.za/" icon={<Globe size={20} />} label="Website" />
                     </div>
@@ -36,11 +36,11 @@ export default function AboutView() {
                         />
                         <AboutCard
                             title="The Ethics"
-                            text="Zero telemetry. Zero cookies. 100% self-hosted privacy by design."
+                            text="No telemetry, no cookies, self-hosted. It contacts only Sentry."
                         />
                         <AboutCard
                             title="The Stack"
-                            text="Built with FastAPI, Next.js 14, and Scipy. Orchestrated via Docker for zero-friction setup."
+                            text="FastAPI, Next.js 16, SciPy and NetworkX, delivered as two Docker images."
                         />
                     </div>
 

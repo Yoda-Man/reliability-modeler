@@ -3,7 +3,7 @@ Failure Graph Analytics — NetworkX-powered structural insights.
 
 Provides management with unrivaled fault intelligence through graph theory:
   - Co-occurrence graphs: which failure categories happen together
-  - Cascade graphs: which failures predictably trigger others
+  - Cascade graphs: which failures regularly follow others
   - Centrality rankings: which categories are keystones / bridges
   - Community detection: natural fault clusters in the system
   - Cascade chain extraction: the most common failure sequences
@@ -53,7 +53,7 @@ class CentralityScore:
 
 @dataclass
 class CascadeChain:
-    """A directional failure cascade: trigger → intermediary → ... → victim."""
+    """A directional failure cascade: first → next → ... → last."""
     chain: List[str]
     occurrence_count: int           # distinct trigger events from which this sequence recurred
     avg_latency_hours: float        # mean time from the trigger to the last failure in the chain
@@ -471,40 +471,40 @@ def generate_graph_insights(report: FailureGraphReport) -> List[str]:
     # Keystone categories
     keystones = [c for c in report.centrality if c.is_keystone]
     if keystones:
-        lines.append("🔑 Keystone Failure Categories (highest systemic impact):")
+        lines.append("🔑 Keystone Failure Categories (most connected):")
         for c in keystones[:5]:
             tag = " [BRIDGE]" if c.is_bridge else ""
             noun = "category" if c.neighbors == 1 else "categories"
             lines.append(f"  • {c.node}{tag} — PageRank {c.pagerank:.4f}, "
                          f"connected to {c.neighbors} other {noun}")
-        lines.append("   → Fixing these will have the greatest ripple effect.\n")
+        lines.append("   → They fail together with many others, so look here first.\n")
 
     # Cascade chains
     if report.cascade_chains:
-        lines.append("🔗 Most Common Failure Cascades (failures that trigger others):")
+        lines.append("🔗 Most Common Failure Cascades (failures regularly followed by others):")
         for cc in report.cascade_chains[:5]:
             arrow = " → ".join(cc.chain)
             lines.append(f"  • {arrow}")
             lines.append(f"    Occurs {cc.occurrence_count}×, avg latency {cc.avg_latency_hours:.1f}h, "
                          f"confidence {cc.confidence*100:.1f}%")
-        lines.append("   → These patterns reveal which fixes prevent downstream incidents.\n")
+        lines.append("   → The order is a lead to investigate, not proof of cause.\n")
 
     # Communities
     non_singleton = [c for c in report.communities if c.size > 1]
     if non_singleton:
-        lines.append("🧩 Natural Fault Clusters (failures that belong together):")
+        lines.append("🧩 Natural Fault Clusters (failures that occur together):")
         for cm in non_singleton[:5]:
             members_str = ", ".join(cm.members)
             lines.append(f"  • Cluster {cm.cluster_id} ({cm.size} categories, "
                          f"density {cm.internal_density:.2f}): {members_str}")
-        lines.append("   → Each cluster may point to a shared root cause or architectural weakness.\n")
+        lines.append("   → Check whether the categories in a cluster share a component.\n")
     elif report.communities:
         lines.append("🧩 Fault Categories are largely independent (no strong clusters detected).\n")
 
     # Graph health
     m = report.metrics
     connectivity = "connected" if m.is_connected else "disconnected"
-    diam_str = f"diameter={m.diameter}" if m.diameter else "N/A (disconnected)"
+    diam_str = f"diameter={m.diameter}" if m.is_connected else "diameter n/a"
     lines.append("📊 Graph Health Metrics:")
     lines.append(f"  • {m.num_categories} categories, {m.num_cooccurrence_edges} co-occurrence edges, "
                  f"{m.num_cascade_edges} cascade edges")

@@ -30,6 +30,7 @@ describe('API proxy route X-Forwarded-For', () => {
 });
 
 describe('API proxy route body limits', () => {
+  // spec: access-control/Undeclared size
   it('rejects chunked uploads without Content-Length (Next may have truncated them)', async () => {
     const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);

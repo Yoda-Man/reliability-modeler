@@ -131,6 +131,9 @@ _REQUEST_ID_RE = re.compile(r"[^A-Za-z0-9-]")
 
 
 # ── Metrics (hand-rolled Prometheus text format) ─────────────────────────────
+_HTTP_METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
+
+
 class Metrics:
     def __init__(self):
         self._lock = threading.Lock()
@@ -142,7 +145,7 @@ class Metrics:
 
     def observe_request(self, method: str, status: int) -> None:
         with self._lock:
-            key = (method, int(status))
+            key = (method if method in _HTTP_METHODS else "OTHER", int(status))  # clients can invent methods
             self.http_requests[key] = self.http_requests.get(key, 0) + 1
 
     def observe_analysis(self, result: str, duration: Optional[float] = None) -> None:
@@ -471,7 +474,8 @@ class ConfigUpdate(BaseModel):
             stripped = line.strip()
             if not stripped or stripped.startswith('#'):
                 continue
-            if '[' not in stripped or not stripped.endswith(']'):
+            name, _, keywords = stripped.partition('[')
+            if not name.strip() or not stripped.endswith(']') or not keywords.rstrip(']').replace(',', '').strip():
                 raise ValueError(f"Invalid taxonomy format on line {lineno}. "
                                  "Each line must be: Category [keyword1, keyword2]")
         try:
@@ -531,7 +535,27 @@ def save_to_archive(log_id: str, filename: str, summary: dict) -> None:
     rm_config.atomic_write_json(rm_config.logs_dir() / f"{log_id}.json", entry)
 
 
-def _read_json_files(directory: Path) -> List[Tuple[Path, dict]]:
+def _figure(value) -> Optional[float]:
+    """An archived figure, or None when it can't be one (text, negative, NaN, infinite)."""
+    usable = isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < 1e15
+    return value if usable else None
+
+
+def _clean_record(entry: dict, log_id: str) -> dict:
+    """An archive record with only the known fields. Records are files that people restore and edit."""
+    summary = entry.get("summary") if isinstance(entry.get("summary"), dict) else {}
+    observed_to = summary.get("observed_to")
+    return {
+        **{k: str(entry.get(k) or "") for k in ("date", "file", "status")},
+        "id": str(entry.get("id") or log_id),
+        "summary": {"total_failures": _figure(summary.get("total_failures")),
+                    "duration_hours": _figure(summary.get("duration_hours")),
+                    # runs from before 2.16 don't have this
+                    "observed_to": observed_to if isinstance(observed_to, str) else "last_failure"},
+    }
+
+
+def _read_archive(directory: Path) -> List[Tuple[Path, dict]]:
     entries = []
     if not directory.exists():
         return entries
@@ -545,7 +569,7 @@ def _read_json_files(directory: Path) -> List[Tuple[Path, dict]]:
         if not isinstance(data, dict):
             logger.warning("Skipping archive file %s with unexpected shape", path)
             continue
-        entries.append((path, data))
+        entries.append((path, _clean_record(data, path.stem)))
     return entries
 
 
@@ -597,7 +621,7 @@ async def get_metrics():
 async def get_logs(limit: int = 50, offset: int = 0):
     limit = max(1, min(limit, 200))
     offset = max(0, min(offset, 10000))
-    all_logs = [entry for _, entry in await asyncio.to_thread(_read_json_files, rm_config.logs_dir())]
+    all_logs = [entry for _, entry in await asyncio.to_thread(_read_archive, rm_config.logs_dir())]
     # 'date' has minute resolution; the ID embeds the second, so it breaks ties chronologically.
     all_logs.sort(key=lambda x: (str(x.get('date', '')), str(x.get('id', ''))), reverse=True)
     return {"total": len(all_logs), "logs": all_logs[offset:offset + limit]}
@@ -608,8 +632,8 @@ async def prune_logs(retention_days: Optional[int] = None):
     """Delete archived logs, analyses, and plots older than `retention_days` (default RETENTION_DAYS or 90)."""
     if retention_days is None:
         retention_days = RETENTION_DAYS or 90
-    if retention_days < 7:
-        raise HTTPException(status_code=422, detail="retention_days must be at least 7")
+    if not 7 <= retention_days <= 36500:
+        raise HTTPException(status_code=422, detail="retention_days must be between 7 and 36500")
     result = await asyncio.to_thread(prune_output, retention_days)
     pruned = sum(len(v) for v in result.values())
     return {
@@ -622,14 +646,9 @@ async def prune_logs(retention_days: Optional[int] = None):
 def _mtbf_and_rate(total_failures, duration_hours) -> Tuple[Optional[float], Optional[float]]:
     """MTBF (h) and failure rate (/h) for an archived run, or (None, None) when
     they are not meaningful (no duration, or fewer than 2 failures)."""
-    try:
-        tf = float(total_failures or 0)
-        dh = float(duration_hours or 0)
-    except (TypeError, ValueError):
+    if not duration_hours or not total_failures or total_failures < 2:
         return None, None
-    if dh <= 0 or tf < 2:
-        return None, None
-    return round(dh / tf, 4), round(tf / dh, 4)
+    return round(duration_hours / total_failures, 4), round(total_failures / duration_hours, 6)
 
 
 def _trend_of(runs: List[dict]) -> dict:
@@ -641,8 +660,7 @@ def _trend_of(runs: List[dict]) -> dict:
     runs = [r for r in runs if r["observed_to"] == runs[-1]["observed_to"]]
     if len(runs) < 2:
         return {"trend": "insufficient_data" if not runs else "single_run"}
-    first_mtbf = runs[0]["mtbf_hours"]
-    last_mtbf = runs[-1]["mtbf_hours"]
+    first_mtbf, last_mtbf = (r["duration_hours"] / r["total_failures"] for r in (runs[0], runs[-1]))
     if last_mtbf > first_mtbf * 1.05:
         trend = "improving"
     elif last_mtbf < first_mtbf * 0.95:
@@ -651,9 +669,8 @@ def _trend_of(runs: List[dict]) -> dict:
         trend = "stable"
     return {
         "trend": trend,
-        "mtbf_change_pct": round((last_mtbf - first_mtbf) / max(0.001, first_mtbf) * 100, 1),
-        "rate_change_pct": round((runs[-1]["failure_rate_per_hour"] - runs[0]["failure_rate_per_hour"])
-                                 / max(0.001, runs[0]["failure_rate_per_hour"]) * 100, 1),
+        "mtbf_change_pct": round((last_mtbf / first_mtbf - 1) * 100, 1),
+        "rate_change_pct": round((first_mtbf / last_mtbf - 1) * 100, 1),  # the rate is 1 / MTBF
     }
 
 
@@ -667,28 +684,27 @@ async def get_trends():
     comparing different projects or windows is meaningless. The top-level
     trend keys describe the group of the most recent run; ``runs`` lists all.
     """
-    entries = await asyncio.to_thread(_read_json_files, rm_config.logs_dir())
+    entries = await asyncio.to_thread(_read_archive, rm_config.logs_dir())
     # Same order as /logs; file times change when a backup is restored.
     entries.sort(key=lambda pe: (str(pe[1].get("date", "")), str(pe[1].get("id", ""))))
 
     runs = []
     groups: Dict[str, List[dict]] = {}
-    for path, entry in entries:
-        summary = entry.get("summary") or {}
-        tf = summary.get("total_failures", 0) or 0
-        dh = summary.get("duration_hours", 0) or 0
+    for _, entry in entries:
+        summary = entry["summary"]
+        tf, dh = summary["total_failures"], summary["duration_hours"]
         mtbf, rate = _mtbf_and_rate(tf, dh)
         if mtbf is None:
             continue
         run = {
-            "id": entry.get("id", path.stem),
-            "date": entry.get("date", ""),
-            "file": str(entry.get("file", "")),
+            "id": entry["id"],
+            "date": entry["date"],
+            "file": entry["file"],
             "total_failures": tf,
-            "duration_hours": round(dh, 2),
+            "duration_hours": dh,
             "mtbf_hours": mtbf,
             "failure_rate_per_hour": rate,
-            "observed_to": summary.get("observed_to", "last_failure"),
+            "observed_to": summary["observed_to"],
         }
         runs.append(run)
         group = groups.pop(run["file"], [])
@@ -732,7 +748,10 @@ async def _load_index(analysis_id: str) -> Tuple[str, dict]:
         raise HTTPException(status_code=400, detail="Invalid analysis ID")
     path = _safe_child(rm_config.samples_dir(), f"{analysis_id}.json")
     try:
-        return analysis_id, json.loads(await asyncio.to_thread(path.read_text, encoding="utf-8"))
+        stored = json.loads(await asyncio.to_thread(path.read_text, encoding="utf-8"))
+        if not isinstance(stored, dict):
+            raise ValueError("event index is not a JSON object")
+        return analysis_id, stored
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail=f"No event data for {analysis_id}; analyses before "
                                                     f"2.14 don't have it, so run a new analysis")
@@ -830,8 +849,8 @@ async def get_analysis_brief(analysis_id: str):
         entry = json.loads(await asyncio.to_thread(log_path.read_text, encoding="utf-8"))
     except (OSError, ValueError):
         entry = {}
-    summary = entry.get("summary") or {}
-    total, hours = summary.get("total_failures"), summary.get("duration_hours")
+    entry = _clean_record(entry if isinstance(entry, dict) else {}, analysis_id)
+    total, hours = entry["summary"]["total_failures"], entry["summary"]["duration_hours"]
     mtbf, _ = _mtbf_and_rate(total, hours)
     models = stored.get("models") or []
     best = min(models, key=lambda m: m.get("aic", float("inf"))) if models else None
@@ -864,7 +883,7 @@ async def get_analysis_brief(analysis_id: str):
     return {
         "analysis_id": analysis_id,
         "source": source,
-        "date": entry.get("date"),
+        "date": entry["date"] or None,
         "total_failures": total,
         "duration_hours": hours,
         "mtbf_hours": mtbf,
@@ -939,14 +958,15 @@ async def get_html_report(analysis_id: str):
         logger.error("Archive record %s is unreadable or corrupt", log_path, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Analysis {analysis_id} record is corrupt")
 
-    summary = entry.get("summary") or {}
-    tf = summary.get("total_failures", 0) or 0
-    dh = summary.get("duration_hours", 0) or 0
+    entry = _clean_record(entry, analysis_id)
+    tf, dh = entry["summary"]["total_failures"], entry["summary"]["duration_hours"]
     mtbf_v, rate_v = _mtbf_and_rate(tf, dh)
     mtbf = f"{mtbf_v:.2f}h" if mtbf_v is not None else "n/a"
-    failure_rate = f"{rate_v:.2f}/h" if rate_v is not None else "n/a"
-    safe_file = _html.escape(str(entry.get('file', 'N/A')))
-    safe_date = _html.escape(str(entry.get('date', 'N/A')))
+    failure_rate = f"{rate_v:.3g}/h" if rate_v is not None else "n/a"
+    failures = "n/a" if tf is None else f"{tf:g}"
+    duration = "n/a" if dh is None else f"{dh:.1f}"
+    safe_file = _html.escape(entry["file"] or "n/a")
+    safe_date = _html.escape(entry["date"] or "n/a")
     safe_id = _html.escape(analysis_id)
     generated = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')
 
@@ -986,22 +1006,22 @@ async def get_html_report(analysis_id: str):
 <body>
 <div class="header">
   <h1>Reliability Executive Report</h1>
-  <p class="meta">Analysis ID: {safe_id} &middot; File: {safe_file} &middot; Date: {safe_date} UTC</p>
+  <p class="meta">Analysis ID: {safe_id} &middot; Source: {safe_file} &middot; Date: {safe_date} UTC</p>
 </div>
 
 <div class="kpi-grid">
-  <div class="kpi"><div class="value">{tf}</div><div class="label">Total Failures</div></div>
+  <div class="kpi"><div class="value">{failures}</div><div class="label">Total Failures</div></div>
   <div class="kpi"><div class="value">{mtbf}</div><div class="label">MTBF</div></div>
   <div class="kpi"><div class="value">{failure_rate}</div><div class="label">Failure Rate</div></div>
-  <div class="kpi"><div class="value">{dh}h</div><div class="label">Duration</div></div>
+  <div class="kpi"><div class="value">{duration}h</div><div class="label">Duration</div></div>
 </div>
 
 <div class="section">
   <h2>Executive Summary</h2>
   <p>
     This report presents the results of a software reliability growth analysis
-    conducted on <strong>{float(dh):.1f} hours</strong> of failure data containing
-    <strong>{tf} incidents</strong>. The Mean Time Between Failures (MTBF) is
+    conducted on <strong>{duration} hours</strong> of failure data containing
+    <strong>{failures} failures</strong>. The Mean Time Between Failures (MTBF) is
     <strong>{mtbf}</strong> with a failure rate of
     <strong>{failure_rate}</strong>.
   </p>

@@ -7,8 +7,8 @@
 ## What you get
 
 - **Top issues**: one row per Sentry issue, with its share of all failures, location and a link to Sentry.
-- **Reliability forecasts**: Goel-Okumoto and Musa-Okumoto growth models, with MTBF and expected remaining failures. If no model fits your data, it says so.
-- **Failure network**: which kinds of failure trigger others, and which are the keystones.
+- **Reliability forecasts**: Goel-Okumoto and Musa-Okumoto growth models, with MTBF and the failures to expect in the period you choose. If no model fits your data, it says so.
+- **Failure network**: which kinds of failure occur together or follow one another, and which are the most connected.
 - **Trends**: MTBF and failure rate across runs, for each project.
 - **AI agents**: an MCP server gives Claude Code, Codex and other clients the ranked issues and stack traces.
 
@@ -21,7 +21,7 @@ Run both together. Browsers only ever talk to the UI.
 | [`trustaldo/reliability-modeler-ui`](https://hub.docker.com/r/trustaldo/reliability-modeler-ui) | Web dashboard, login and API proxy (Next.js) | 3000, published |
 | [`trustaldo/reliability-modeler-api`](https://hub.docker.com/r/trustaldo/reliability-modeler-api) | Analysis engine and REST/GraphQL API (FastAPI) | 8000, internal only |
 
-**Tags:** `latest` and one tag per release, such as `2.16.0`. Pin a release in production.
+**Tags:** `latest` and one tag per release, such as `2.17.0`. Pin a release in production.
 **Platforms:** `linux/amd64`, `linux/arm64`
 
 ## Quick start

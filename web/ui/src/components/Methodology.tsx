@@ -20,8 +20,8 @@ export default function MethodologyView() {
                     <h3 className="text-xl font-semibold text-white mb-3">Goel-Okumoto (GO)</h3>
                     <p className="text-sm text-slate-400 leading-relaxed">
                         A non-homogeneous Poisson process (NHPP) model that assumes failures occur at a rate
-                        that decreases exponentially as faults are removed. Ideal for systems with stable
-                        testing environments.
+                        that decreases exponentially as faults are removed. It predicts a finite total
+                        number of failures.
                     </p>
                 </div>
 
@@ -32,8 +32,8 @@ export default function MethodologyView() {
                     <h3 className="text-xl font-semibold text-white mb-3">Musa-Okumoto (MO)</h3>
                     <p className="text-sm text-slate-400 leading-relaxed">
                         Also known as the Logarithmic Poisson Execution Time model. It assumes that earlier
-                        faults contribute more to the failure rate than later ones, often providing a
-                        more realistic &quot;pessimistic&quot; bound.
+                        faults contribute more to the failure rate than later ones, so it often
+                        gives the more cautious forecast.
                     </p>
                 </div>
             </div>
@@ -54,7 +54,7 @@ export default function MethodologyView() {
                         <li className="flex items-start">
                             <span className="w-1.5 h-1.5 rounded-full bg-blue-500 mt-2 mr-3 shrink-0" />
                             <p className="text-sm text-slate-400">
-                                <strong className="text-slate-200">Intensity:</strong> Represents the failure frequency. A downward trend indicates increasing system maturity.
+                                <strong className="text-slate-200">Intensity:</strong> Represents the failure frequency. A falling curve means reliability is improving. No model is shown unless the improvement is statistically significant.
                             </p>
                         </li>
                         <li className="flex items-start">

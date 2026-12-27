@@ -29,7 +29,7 @@ const TOOLS: [string, string][] = [
     ['get_trends', 'Whether reliability is improving, stable or degrading across runs.'],
     ['list_sentry_organizations', 'Every Sentry organization the token can see, in any region.'],
     ['list_sentry_projects', 'Sentry projects available in an organization.'],
-    ['list_keystone_failures', 'Failure categories ranked by impact (PageRank), keystones and bridges flagged.'],
+    ['list_keystone_failures', 'Failure categories ranked by how connected they are (PageRank), keystones and bridges flagged.'],
     ['get_failure_context', 'Stack traces behind a category: file, function, line and code to fix.'],
     ['get_analysis_brief', 'One call: verdict, trend, top issues, warnings and next steps. Start here.'],
     ['list_top_issues', 'Sentry issues ranked by events: one row per bug, with share and location.'],

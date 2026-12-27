@@ -87,9 +87,10 @@ export interface LogEntry {
     date: string;
     file: string;
     status: string;
+    /** null when the archived record is damaged */
     summary: {
-        total_failures: number;
-        duration_hours: number;
+        total_failures: number | null;
+        duration_hours: number | null;
     };
 }
 
