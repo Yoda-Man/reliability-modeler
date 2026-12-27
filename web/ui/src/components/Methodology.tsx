@@ -60,7 +60,7 @@ export default function MethodologyView() {
                         <li className="flex items-start">
                             <span className="w-1.5 h-1.5 rounded-full bg-blue-500 mt-2 mr-3 shrink-0" />
                             <p className="text-sm text-slate-400">
-                                <strong className="text-slate-200">Residuals:</strong> The estimated number of faults remaining in the system before it reaches theoretical zero-failure state.
+                                <strong className="text-slate-200">Expected Failures:</strong> How many failures the best model expects in the forecast period. Goel-Okumoto also estimates a finite total; Musa-Okumoto assumes failures keep occurring at a slowing rate, so it has none.
                             </p>
                         </li>
                     </ul>

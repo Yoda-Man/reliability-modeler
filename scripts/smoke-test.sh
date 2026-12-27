@@ -114,6 +114,9 @@ code="$(http_code -u "${UI_USER}:wrong-password" "${BASE}/")"
 code="$(http_code -u "${UI_USER}:${UI_PASS}" "${BASE}/")"
 [ "${code}" = "200" ] && pass "UI / with credentials -> 200" || fail "UI / with credentials -> ${code}"
 
+code="$(http_code -u "${UI_USER}:${UI_PASS}" -X POST -H 'Sec-Fetch-Site: cross-site' "${BASE}/api/logs/prune?retention_days=7")"
+[ "${code}" = "403" ] && pass "Change sent from another website -> 403" || fail "Change sent from another website -> ${code} (want 403)"
+
 # 6. Proxy -> API with auth (key injected server-side), request id echoed.
 HDRS="$(mktemp)"; BODY="$(mktemp)"
 code="$(curl -s -D "${HDRS}" -o "${BODY}" -w '%{http_code}' --max-time 15 \

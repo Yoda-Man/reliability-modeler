@@ -104,6 +104,7 @@ def _event(i, title="DB timeout", base=datetime(2026, 1, 1, tzinfo=timezone.utc)
 EVENTS = "/api/0/projects/acme/web/events/"
 
 
+# spec: failure-ingestion/Events span several pages
 def test_pagination_follows_cursor(fake, taxonomy):
     fake.route(EVENTS, (200, [_event(0), _event(1)], fake.link(EVENTS, "c1")))
     fake.route(EVENTS, (200, [_event(2, "http 502")], fake.link(EVENTS, "c2", results=False)), cursor="c1")
@@ -116,6 +117,7 @@ def test_pagination_follows_cursor(fake, taxonomy):
     assert fake.requests[0][2] == "Bearer tok"
 
 
+# spec: failure-ingestion/Event limit reached
 def test_max_pages_truncates(fake, taxonomy, monkeypatch, caplog):
     monkeypatch.setattr(sentry, "MAX_PAGES", 2)
     fake.route(EVENTS, (200, [_event(0)], fake.link(EVENTS, "c1")))
@@ -126,6 +128,7 @@ def test_max_pages_truncates(fake, taxonomy, monkeypatch, caplog):
     assert "truncated" in caplog.text
 
 
+# spec: failure-ingestion/Rate limited
 def test_429_retried_with_retry_after(fake, taxonomy, monkeypatch):
     sleeps = []
     monkeypatch.setattr(sentry.time, "sleep", lambda s: sleeps.append(s))
@@ -137,6 +140,7 @@ def test_429_retried_with_retry_after(fake, taxonomy, monkeypatch):
     assert sleeps == [2.0]
 
 
+# spec: failure-ingestion/Sentry stays unavailable
 def test_5xx_retries_exhausted(fake, taxonomy, monkeypatch, caplog):
     monkeypatch.setattr(sentry.time, "sleep", lambda s: None)
     fake.route(EVENTS, (503, b"oops", {}))
@@ -192,15 +196,63 @@ def test_missing_taxonomy_raises_before_fetch(fake, tmp_path):
 def test_network_error_retried_then_raised(taxonomy, monkeypatch):
     monkeypatch.setattr(sentry.time, "sleep", lambda s: None)
     calls = []
-    real = sentry.urllib.request.urlopen
+    real = sentry._opener.open
 
     def counting(*a, **k):
         calls.append(1)
         return real(*a, **k)
-    monkeypatch.setattr(sentry.urllib.request, "urlopen", counting)
+    monkeypatch.setattr(sentry._opener, "open", counting)
     with pytest.raises(SentryError, match="network error"):
         load_sentry_failures("acme", "web", "tok", taxonomy, base_url="http://127.0.0.1:9/api/0/")
     assert len(calls) == 1 + sentry.MAX_RETRIES
+
+
+# spec: failure-ingestion/Connection drops during a response
+def test_connection_lost_while_reading_is_retried(monkeypatch):
+    """The server announces 1000 bytes, sends one and closes; the third attempt succeeds."""
+    attempts = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            attempts.append(1)
+            self.send_response(200)
+            self.send_header("Content-Length", "2" if len(attempts) == 3 else "1000")
+            self.end_headers()
+            self.wfile.write(b"[]" if len(attempts) == 3 else b"[")
+
+        def log_message(self, *args):
+            pass
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/"
+        assert sentry._sentry_get_page(url, "tok")[0] == [] and len(attempts) == 3
+        monkeypatch.setattr(sentry, "MAX_RETRIES", 0)
+        with pytest.raises(SentryError, match="network error"):
+            sentry._sentry_get_page(url, "tok")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+# spec: sentry-connection/Redirect to another server
+def test_token_is_not_sent_to_a_redirect_target(fake):
+    other = FakeSentry()
+    try:
+        port = other.server.server_port
+        other.route("/steal", (200, [], {}))
+        fake.route("/api/0/x/", (302, b"", {"Location": f"http://localhost:{port}/steal"}))
+        with pytest.raises(SentryError, match="different server"):
+            sentry._sentry_get_page(f"{fake.base}x/", "SECRET")
+        assert other.requests == []
+    finally:
+        other.close()
+
+
+def test_redirect_on_the_same_server_is_followed(fake):
+    fake.route("/api/0/old/", (302, b"", {"Location": f"{fake.base}new/"}))
+    fake.route("/api/0/new/", (200, [1], {}))
+    assert sentry._sentry_get_page(f"{fake.base}old/", "tok")[0] == [1]
 
 
 def test_cancel_before_fetch(fake, taxonomy):
@@ -243,24 +295,57 @@ def test_list_projects_uses_env_base_url(fake, monkeypatch):
     assert list_sentry_projects("acme", "tok") == []
 
 
+# spec: failure-ingestion/All projects are combined
+# spec: failure-ingestion/Some projects cannot be read
 def test_all_projects_aggregates_and_skips_failures(fake, taxonomy, caplog):
     fake.route(PROJECTS, (200, [{"slug": "web", "name": "Web"}, {"slug": "api", "name": "API"},
                                 {"slug": "gone"}, {"name": "no slug"}], {}))
     fake.route(EVENTS, (200, [_event(0), _event(2)], {}))
     fake.route("/api/0/projects/acme/api/events/", (200, [_event(1, "http timeout"), {"bad": 1}], {}))
-    t, cat_list, t0, cats, counts, truncated = load_sentry_failures_all("acme", "tok", taxonomy, base_url=fake.base)
+    index = {}
+    t, cat_list, t0, cats, counts, truncated = load_sentry_failures_all("acme", "tok", taxonomy, base_url=fake.base,
+                                                                         event_index=index)
     assert counts == {"Web": 2, "API": 1}
+    assert index["skipped"] == [{"project": "gone", "reason": "Sentry project not found (404). Check the slug."}]
     assert list(t) == [0.0, 1.0, 2.0]
     assert cat_list[1][3].startswith("[project: API]")
     assert "skipping project gone" in caplog.text
 
 
+# spec: failure-ingestion/Too many projects
 def test_all_projects_caps_count(fake, taxonomy, caplog):
     fake.route(PROJECTS, (200, [{"slug": f"p{i}"} for i in range(3)], {}))
     fake.route("/api/0/projects/acme/p0/events/", (200, [_event(0)], {}))
-    *_, counts, _truncated = load_sentry_failures_all("acme", "tok", taxonomy, base_url=fake.base, max_projects=1)
+    index = {}
+    *_, counts, _truncated = load_sentry_failures_all("acme", "tok", taxonomy, base_url=fake.base, max_projects=1,
+                                                      event_index=index)
     assert counts == {"p0": 1}
+    assert [s["project"] for s in index["skipped"]] == ["p1", "p2"]
     assert "only the first 1" in caplog.text
+
+
+# spec: failure-ingestion/No project can be read
+def test_all_projects_refused_reports_the_reason(fake, taxonomy):
+    fake.route(PROJECTS, (200, [{"slug": "web"}, {"slug": "api"}], {}))
+    for slug in ("web", "api"):
+        fake.route(f"/api/0/projects/acme/{slug}/events/", (403, {}, {}))
+    with pytest.raises(SentryError, match="denied access"):
+        load_sentry_failures_all("acme", "tok", taxonomy, base_url=fake.base)
+
+
+# spec: issue-insights/Trimmed timeline
+def test_issue_counts_follow_the_trimmed_timeline(fake, taxonomy, monkeypatch):
+    monkeypatch.setattr(sentry, "MAX_PAGES", 1)
+    api_events = "/api/0/projects/acme/api/events/"
+    fake.route(PROJECTS, (200, [{"slug": "web"}, {"slug": "api"}], {}))
+    fake.route(EVENTS, (200, [_issue_event(i, "1", "DB timeout") for i in range(10)], {}))
+    fake.route(api_events, (200, [_issue_event(100 + i, "2", "http 500", hours=i) for i in (9, 7, 5)],
+                            fake.link(api_events, "c1")))
+    index = {}
+    t, *_ = load_sentry_failures_all("acme", "tok", taxonomy, base_url=fake.base, event_index=index)
+    out = sentry.finalize_event_index(index, "acme")
+    assert {i["group_id"]: i["count"] for i in out["issues"]} == {"1": 5, "2": 3} and len(t) == 8
+    assert out["issues"][0]["first_seen"].startswith("2026-01-01T05:00")
 
 
 def test_all_projects_empty_org(fake, taxonomy):
@@ -304,6 +389,7 @@ def test_extract_cursor_results_false():
     assert sentry._extract_next_cursor(link) is None
 
 
+# spec: failure-ingestion/One project is truncated
 def test_all_projects_truncation_trims_to_common_start(fake, taxonomy, monkeypatch):
     """A project that hit the event cap only covers recent history; every project
     is trimmed to start at its oldest kept event so the merged timeline is not skewed."""
@@ -330,6 +416,7 @@ def test_all_projects_not_truncated(fake, taxonomy):
 
 # ── Organizations and regions ────────────────────────────────────────────────
 
+# spec: sentry-connection/Untrusted region address
 def test_is_saas_only_trusts_https_sentry_hosts():
     assert sentry._is_saas("https://sentry.io/api/0")
     assert sentry._is_saas("https://de.sentry.io")
@@ -338,6 +425,7 @@ def test_is_saas_only_trusts_https_sentry_hosts():
     assert not sentry._is_saas("https://evil.com/sentry.io")
 
 
+# spec: sentry-connection/Self-hosted Sentry
 def test_self_hosted_lists_orgs_on_configured_base(fake, monkeypatch):
     monkeypatch.setattr(sentry, "_org_region", {})
     fake.route("/api/0/organizations/", (200, [{"slug": "acme", "name": "Acme"}, {"slug": "bad/slug"}], {}))
@@ -346,6 +434,7 @@ def test_self_hosted_lists_orgs_on_configured_base(fake, monkeypatch):
     assert fake.requests[0][1] == {"member": ["1"]}
 
 
+# spec: sentry-connection/Organization in another region
 def test_saas_resolves_each_org_to_its_region(fake, monkeypatch, taxonomy):
     """An EU org's projects and events are read from its regional API, not the default host."""
     root = fake.base[: -len("/api/0/")]
@@ -366,6 +455,7 @@ def test_saas_resolves_each_org_to_its_region(fake, monkeypatch, taxonomy):
     assert not any(p.startswith("/api/0/organizations/acme") for p in paths)
 
 
+# spec: sentry-connection/Untrusted region address
 def test_region_outside_sentry_is_ignored(fake, monkeypatch):
     """A regionUrl that isn't a Sentry host never receives the token."""
     root = fake.base[: -len("/api/0/")]
@@ -405,7 +495,7 @@ def test_samples_keep_newest_events_per_category_capped(fake, taxonomy):
     assert len(samples["Database"]) == sentry.SAMPLES_PER_CATEGORY
     assert [r["event_id"] for r in samples["Database"]] == [_eid(i) for i in (13, 11, 9, 7, 5)]  # newest first
     assert samples["Network"][0] == {"project": "web", "event_id": _eid(12), "title": "http 502",
-                                     "date": events[12]["dateCreated"]}
+                                     "date": events[12]["dateCreated"].replace("Z", "+00:00")}
 
 
 FULL_EVENT = {
@@ -430,6 +520,7 @@ FULL_EVENT = {
 }
 
 
+# spec: issue-insights/Event holds personal data
 def test_summarize_event_keeps_debug_context_and_drops_personal_data():
     out = summarize_event(FULL_EVENT, "acme", "https://de.sentry.io/api/0")
     raised = out["exceptions"][-1]
@@ -469,6 +560,7 @@ def test_get_event_context_validates_input_and_shape(fake):
 
 # ── Issues, ignore rules and richer descriptions (2.15) ─────────────────────
 
+# spec: failure-categorization/Upstream returned a web page
 def test_synthetic_title_and_html_error_page_get_a_useful_description():
     ev = {"title": "processDueCampaigns", "location": "/app/dist/jobs/campaign-scheduler.js",
           "metadata": {"synthetic": True, "type": "Error", "function": "processDueCampaigns",
@@ -491,6 +583,9 @@ def _issue_event(i, gid, title, hours=0):
                 culprit=f"{title} culprit", location="/app/x.js")
 
 
+# spec: issue-insights/Ranking
+# spec: issue-insights/Burst
+# spec: failure-categorization/Ignored events
 def test_index_ranks_issues_flags_bursts_and_drops_ignored(fake, tmp_path, monkeypatch):
     monkeypatch.setenv("SENTRY_BASE_URL", "https://sentry.io/api/0/")
     taxonomy = tmp_path / "t.conf"
@@ -519,6 +614,7 @@ def test_issue_url_only_for_sentry_io():
     assert sentry.issue_url("acme", "x42", "https://sentry.io/api/0/") is None
 
 
+# spec: issue-insights/Issue with variants
 def test_issue_title_is_its_most_common_variant(fake, taxonomy):
     events = ([_issue_event(i, "7", "CORS: origin https://api.acme.co not allowed", hours=i) for i in range(5)]
               + [_issue_event(10, "7", "CORS: origin http://bot.example not allowed", hours=50)])  # newest

@@ -148,7 +148,7 @@ export default function ConfigView() {
                     </div>
                     <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800 backdrop-blur-xl">
                         <p className="text-sm text-slate-400 mb-6 font-medium">
-                            Define keyword mappings for automatic failure classification. (Format: <span className="text-blue-400">Category [keyword1, keyword2]</span>)
+                            Define keyword mappings for automatic failure classification. (Format: <span className="text-blue-400">Category [keyword1, keyword2]</span>. Keywords of up to 3 characters match whole words only.)
                         </p>
                         <p className="text-xs text-slate-500 -mt-4 mb-6">
                             To drop noise, add an Ignore line, e.g. <code className="text-blue-400">Ignore [miner.invalid, origin http://5.]</code>: events

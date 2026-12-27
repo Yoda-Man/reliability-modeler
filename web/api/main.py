@@ -116,7 +116,7 @@ RATE_LIMIT_EXEMPT_PATHS = {"/health/live"}
 ANALYSIS_TIMEOUT_SECONDS = _env_int("ANALYSIS_TIMEOUT_SECONDS", 120, minimum=1)
 MAX_BODY_BYTES = _env_int("MAX_BODY_BYTES", 1024 * 1024, minimum=1)
 # RATE_LIMIT_MAX is the pre-2.9 name, still honoured as a fallback.
-RATE_LIMIT_PER_MINUTE = _env_int("RATE_LIMIT_PER_MINUTE", _env_int("RATE_LIMIT_MAX", 30, 1), minimum=1)
+RATE_LIMIT_PER_MINUTE = _env_int("RATE_LIMIT_PER_MINUTE", _env_int("RATE_LIMIT_MAX", 120, 1), minimum=1)
 RATE_LIMIT_WINDOW_SECONDS = 60
 RETENTION_DAYS = _env_int("RETENTION_DAYS", 90, minimum=0)
 TEMP_PLOT_MAX_AGE_SECONDS = 3600
@@ -633,7 +633,12 @@ def _mtbf_and_rate(total_failures, duration_hours) -> Tuple[Optional[float], Opt
 
 
 def _trend_of(runs: List[dict]) -> dict:
-    """Trend verdict and first->last change for runs of one source (oldest first)."""
+    """Trend verdict and first->last change for runs of one source (oldest first).
+
+    Before 2.16 the duration stopped at the last failure, which understates MTBF. Those runs
+    are listed but not compared with newer ones, or every upgrade would look like an improvement.
+    """
+    runs = [r for r in runs if r["observed_to"] == runs[-1]["observed_to"]]
     if len(runs) < 2:
         return {"trend": "insufficient_data" if not runs else "single_run"}
     first_mtbf = runs[0]["mtbf_hours"]
@@ -663,7 +668,8 @@ async def get_trends():
     trend keys describe the group of the most recent run; ``runs`` lists all.
     """
     entries = await asyncio.to_thread(_read_json_files, rm_config.logs_dir())
-    entries.sort(key=lambda pe: pe[0].stat().st_mtime if pe[0].exists() else 0)
+    # Same order as /logs; file times change when a backup is restored.
+    entries.sort(key=lambda pe: (str(pe[1].get("date", "")), str(pe[1].get("id", ""))))
 
     runs = []
     groups: Dict[str, List[dict]] = {}
@@ -682,6 +688,7 @@ async def get_trends():
             "duration_hours": round(dh, 2),
             "mtbf_hours": mtbf,
             "failure_rate_per_hour": rate,
+            "observed_to": summary.get("observed_to", "last_failure"),
         }
         runs.append(run)
         group = groups.pop(run["file"], [])
@@ -712,7 +719,7 @@ def _safe_child(directory: Path, name: str) -> Path:
 def _latest_samples_id() -> Optional[str]:
     files = [f for f in rm_config.samples_dir().glob("*.json") if ANALYSIS_ID_RE.match(f.stem)] \
         if rm_config.samples_dir().is_dir() else []
-    return max(files, key=lambda f: f.stat().st_mtime).stem if files else None
+    return max(f.stem for f in files) if files else None  # IDs start with the UTC time
 
 
 async def _load_index(analysis_id: str) -> Tuple[str, dict]:
@@ -830,8 +837,11 @@ async def get_analysis_brief(analysis_id: str):
     best = min(models, key=lambda m: m.get("aic", float("inf"))) if models else None
     best_model = None
     if best:
-        expected = best.get("total_expected_failures")
+        # Only Goel-Okumoto predicts a finite total; analyses from before 2.16 stored one for Musa-Okumoto too.
+        expected = best.get("total_expected_failures") if best.get("name") != "Musa-Okumoto" else None
         best_model = {"name": best.get("name"), "aic": best.get("aic"),
+                      "forecast_hours": stored.get("future_hours"),
+                      "expected_failures": best.get("expected_failures"),
                       "expected_remaining": round(expected - total, 1) if expected is not None and total else None}
     trends = await get_trends()
     source = stored.get("source") or entry.get("file")
@@ -873,7 +883,8 @@ async def get_analysis_brief(analysis_id: str):
 GENERIC_CATEGORIES = {UNCATEGORIZED, "General Error"}
 
 
-def _analysis_warnings(categorized: list, issues: List[dict], ignored: dict, truncated: bool) -> List[dict]:
+def _analysis_warnings(categorized: list, issues: List[dict], ignored: dict, truncated: bool,
+                       skipped: Optional[List[dict]] = None) -> List[dict]:
     """Plain-English warnings about how far the analysis can be trusted, for people and agents."""
     warnings = []
     n = len(categorized)
@@ -899,7 +910,11 @@ def _analysis_warnings(categorized: list, issues: List[dict], ignored: dict, tru
             f"{ignored['count']} events matched Ignore rules in the taxonomy and were left out.")})
     if truncated:
         warnings.append({"code": "truncated", "message": (
-            "Some busy projects hit Sentry's per-project event cap; the timeline was trimmed to a common start.")})
+            "Sentry's event cap was hit, so only the most recent part of the period was analysed.")})
+    if skipped:
+        listed = "; ".join(f"{s['project']} ({s['reason'].rstrip('.')})" for s in skipped[:5])
+        more = f"; and {len(skipped) - 5} more" if len(skipped) > 5 else ""
+        warnings.append({"code": "projects_skipped", "message": f"{len(skipped)} project(s) are missing from this analysis: {listed}{more}."})
     return warnings
 
 
@@ -1074,23 +1089,28 @@ CATEGORIZED_RESPONSE_LIMIT = 100  # most recent categorized events returned inli
 
 
 def _run_analysis(t, categorized, t0, filename: str, future_hours: float,
-                  cancel_event: Optional[threading.Event] = None) -> Optional[dict]:
+                  cancel_event: Optional[threading.Event] = None,
+                  observed_until: Optional[datetime] = None) -> Optional[dict]:
     """Core analysis (CPU-bound, runs in a worker thread): fit models, plot, graph, archive.
 
     ``cancel_event`` is checked between steps; once it is set (the request
     timed out) the run stops and nothing is archived. Returns None then.
     """
     try:
-        return _run_analysis_steps(t, categorized, t0, filename, future_hours, cancel_event)
+        return _run_analysis_steps(t, categorized, t0, filename, future_hours, cancel_event, observed_until)
     except AnalysisCancelled as e:
         logger.warning("Analysis of %s cancelled after timeout (before %s); nothing archived", filename, e)
         return None
 
 
-def _run_analysis_steps(t, categorized, t0, filename, future_hours, cancel_event) -> dict:
+def _run_analysis_steps(t, categorized, t0, filename, future_hours, cancel_event, observed_until=None) -> dict:
     settings = load_persistent_settings()
 
+    # The observation runs until the data was fetched, not until the last failure:
+    # quiet time since then is evidence of reliability, and forecasts start now.
     T = float(t[-1])
+    if observed_until is not None:
+        T = max(T, (observed_until - t0).total_seconds() / 3600)
     n = len(t)
     tt = np.linspace(0, T + future_hours, 200)
 
@@ -1126,6 +1146,8 @@ def _run_analysis_steps(t, categorized, t0, filename, future_hours, cancel_event
             "name": name,
             "aic": round(_compute_aic(ll, len(params)), 4),
             "total_expected_failures": round(float(total_exp), 2) if total_exp is not None else None,
+            # failures expected in the next `future_hours`
+            "expected_failures": round(float(curves[m][-1] - (go_mu if m == 'go' else mo_mu)(T, params)), 1),
             "parameters": param_map,
         })
 
@@ -1182,7 +1204,8 @@ def _run_analysis_steps(t, categorized, t0, filename, future_hours, cancel_event
         report_plot_dir = rm_config.plots_dir()
         report_plot_dir.mkdir(parents=True, exist_ok=True)
         (report_plot_dir / f"{log_id}_reliability.png").write_bytes(report_plot_bytes)
-    save_to_archive(log_id, filename, {"total_failures": n, "duration_hours": round(T, 2)})
+    save_to_archive(log_id, filename, {"total_failures": n, "duration_hours": round(T, 2),
+                                       "observed_to": "last_failure" if observed_until is None else "analysis"})
     # Store categorized data for GraphQL graph queries and prime the report cache
     gql.store_analysis_data(log_id, categorized, report=graph_report)
 
@@ -1204,13 +1227,14 @@ def _run_analysis_steps(t, categorized, t0, filename, future_hours, cancel_event
     }
 
 
-async def _analyze(t, categorized, t0, filename: str, future_hours: float) -> dict:
+async def _analyze(t, categorized, t0, filename: str, future_hours: float,
+                   observed_until: Optional[datetime] = None) -> dict:
     """Run the analysis off the event loop with a real timeout."""
     started = time.perf_counter()
     cancel = threading.Event()
     try:
         result = await asyncio.wait_for(
-            asyncio.to_thread(_run_analysis, t, categorized, t0, filename, future_hours, cancel),
+            asyncio.to_thread(_run_analysis, t, categorized, t0, filename, future_hours, cancel, observed_until),
             timeout=ANALYSIS_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
@@ -1321,6 +1345,7 @@ async def ingest_sentry(payload: SentryIngestRequest):
     project_counts: Dict[str, int] = {}
     truncated = False
     index: Dict = {}
+    observed_until = datetime.now(timezone.utc)
     try:
         if project == "all":
             t, categorized, t0, _, project_counts, truncated = await asyncio.wait_for(
@@ -1352,23 +1377,26 @@ async def ingest_sentry(payload: SentryIngestRequest):
         logger.error("Sentry ingest failed for %s/%s: %s", org, project, e)
         raise HTTPException(status_code=502, detail=str(e))
 
+    index = finalize_event_index(index, org)
+    if len(t) == 0 and index["ignored"]["count"]:
+        raise HTTPException(status_code=400, detail=f"All {index['ignored']['count']} events in {org}/{project} match "
+                                                    f"Ignore rules in the taxonomy, so there is nothing to analyse")
     if len(t) == 0:
         raise HTTPException(status_code=400, detail=f"No failure events found in Sentry for {org}/{project} in the last {days} days")
 
-    result = await _analyze(t, categorized, t0, display_name, payload.future_hours)
+    result = await _analyze(t, categorized, t0, display_name, payload.future_hours, observed_until)
     result["truncated"] = bool(truncated)
-    index = finalize_event_index(index, org)
     n = len(categorized)
-    # shortcut: issue counts come from the untrimmed fetch, so shares can be slightly off for truncated "all" runs.
     issues = [dict(i, share=round(i["count"] / n, 4) if n else 0.0) for i in index["issues"]]
     result["top_issues"] = [_public_issue(i) for i in issues[:10]]
-    result["warnings"] = _analysis_warnings(categorized, issues, index["ignored"], truncated)
+    result["warnings"] = _analysis_warnings(categorized, issues, index["ignored"], truncated,
+                                            index["skipped"])
     result["ignored"] = index["ignored"]
     graph = result.get("graph_report") or {}
     stored = {
-        "org": org, "source": display_name, "samples": index["samples"], "issues": issues,
+        "org": org, "source": display_name, "future_hours": payload.future_hours, "samples": index["samples"], "issues": issues,
         "ignored": index["ignored"], "warnings": result["warnings"],
-        "models": [{k: m.get(k) for k in ("name", "aic", "total_expected_failures")} for m in result.get("models", [])],
+        "models": [{k: m.get(k) for k in ("name", "aic", "total_expected_failures", "expected_failures")} for m in result.get("models", [])],
         "keystones": graph.get("keystone_categories") or [], "top_cascade": graph.get("top_cascade"),
     }
     try:

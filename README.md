@@ -1,11 +1,13 @@
 # Reliability Modeler
 
-Turn the errors you already collect in Sentry into reliability forecasts: MTBF, remaining faults and the failure patterns that drive them.
+Turn the errors you already collect in Sentry into reliability forecasts: MTBF, the failures to expect next, and the bugs to fix first.
 
-[![Version](https://img.shields.io/badge/version-2.15.0-blue)](CHANGELOG.md)
+<p align="center"><img src="docs/banner.png" alt="Reliability Modeler" width="900"></p>
+
+[![Version](https://img.shields.io/badge/version-2.16.0-blue)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docker Hub](https://img.shields.io/badge/docker-trustaldo%2Freliability--modeler--api-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/trustaldo/reliability-modeler-api)
-[![Python 3.13](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Python 3.15](https://img.shields.io/badge/python-3.15-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)](https://nextjs.org/)
 
 ![Dashboard](docs/screenshots/dashboard.png)
@@ -19,13 +21,13 @@ Turn the errors you already collect in Sentry into reliability forecasts: MTBF, 
 **Reliability modelling**
 - Fits Goel-Okumoto (GO) and Musa-Okumoto (MO) NHPP models by maximum likelihood.
 - Reports AIC, parameters and expected total failures per model; the Dashboard picks the best (lowest AIC).
-- Dashboard KPIs: total failures, MTBF, failure rate, predicted residual faults, best model.
+- Dashboard KPIs: total failures, MTBF, failure rate, failures expected in the forecast period, best model.
 - Projects cumulative failures and failure intensity over a forecast horizon you choose (1 to 100,000 hours).
 - Refuses to report an impossible fit: no growth, too little data, or a boundary optimum gives "No model could be fitted".
 
 **Failure graph analytics**
 - Co-occurrence and cascade graphs over fault categories (NetworkX).
-- Keystone categories (top 20% PageRank) and bridge categories (top 20% betweenness).
+- Keystone categories (top 20% PageRank and above average) and bridge categories (top 20% betweenness). None are marked when no category stands out.
 - Recurring cascade chains with occurrence count, latency and confidence.
 - Louvain communities, graph density and plain-language insights.
 - Cross-analysis view of categories that are keystone most often.
@@ -93,7 +95,7 @@ docker compose ps        # both services should become "healthy"
 
 Open **http://localhost:3000** and sign in with `UI_USERNAME` (default `admin`) and `UI_PASSWORD`. Go to **Sentry**, enter your org and project, then **Pull & Analyze**.
 
-`docker compose` refuses to start if `RELIABILITY_API_KEY` or `UI_PASSWORD` is missing. Pin a release with `IMAGE_TAG=2.15.0` in `.env`.
+`docker compose` refuses to start if `RELIABILITY_API_KEY` or `UI_PASSWORD` is missing. Pin a release with `IMAGE_TAG=2.16.0` in `.env`.
 
 ## Architecture
 
@@ -131,7 +133,7 @@ The browser never sees the API key; the UI proxy injects it server-side. Port 80
 | Trends | MTBF and failure-rate charts per source, with a source selector and improving/stable/degrading verdict |
 | Logs Archive | Paginated, searchable list of archived runs |
 | Configurations | Fault taxonomy editor, multi-label tagging, optimisation method, tolerance |
-| Methodology | GO and MO formulas, AIC and residuals explained |
+| Methodology | GO and MO formulas, AIC and expected failures explained |
 | AI Agents (MCP) | Install, register and credential steps for MCP clients |
 | User Manual, Privacy Policy, About Project | Reference pages |
 
@@ -142,12 +144,12 @@ A system status badge polls `/api/health` and shows Operational, Degraded, Error
 | Step | What happens |
 |------|--------------|
 | 1. Ingest | Pulls events newest-first, 100 per page, up to 50 pages (5,000 events) per project. Retries 429/5xx with backoff. |
-| 2. Categorise | Matches event title, exception type, release and environment against `fault_categories.conf` keywords. No match gives `Uncategorized`. |
+| 2. Categorise | Matches event title, exception type, release and environment against `fault_categories.conf` keywords. Keywords of up to 3 characters must match a whole word, and 4-5 characters the start of a word (`io` does not match "Validation"). No match gives `Uncategorized`. |
 | 3. Fit models | GO profiles out `a` and solves `b` with a bounded 1-D search. MO profiles out theta and searches with the configured solver. |
 | 4. Graph analytics | Builds co-occurrence and cascade graphs (2 h window, min co-occurrence 3). Needs at least 5 events. |
 | 5. Archive | Stores the run summary, categorised events and reliability plot under `OUTPUT_DIR`. Returns an ID like `AN-20261016-142233-a1b2c3`. |
 
-**No-fit rules.** A model is not reported when there are fewer than 3 events, the time span is zero, the mean event time is at least half the window (no reliability growth), or the optimum sits on the search boundary. `models` may then be empty.
+**No-fit rules.** A model is not reported when there are fewer than 3 events, the time span is zero, the failure rate does not decrease significantly (Laplace trend test, 95%), or the optimum sits on the search boundary. `models` may then be empty.
 
 **Event cap and `truncated`.** With `project: "all"`, up to 50 projects are analysed. If any project hit its 5,000-event cap, every project is trimmed to a common start so the merged timeline is not skewed, and the response carries `truncated: true`. The Dashboard shows a warning.
 
@@ -172,7 +174,7 @@ Every variable is documented in [`.env.example`](.env.example).
 | `RETENTION_DAYS` | `90` | no | Prune archives, analyses and plots at startup and daily; `0` disables |
 | `ANALYSIS_TIMEOUT_SECONDS` | `120` | no | Max seconds for the Sentry fetch and for the analysis |
 | `MAX_BODY_BYTES` | `1048576` | no | API request body limit |
-| `RATE_LIMIT_PER_MINUTE` | `30` | no | API requests per minute per client IP |
+| `RATE_LIMIT_PER_MINUTE` | `120` | no | API requests per minute, shared by all UI users unless `TRUST_PROXY=true` |
 | `API_CPUS` / `UI_CPUS` | `1` / `1` | no | CPU limit per container; keep at or below `nproc` |
 | `API_MEMORY` / `UI_MEMORY` | `1g` / `512m` | no | Memory limit per container |
 | `IMAGE_TAG` | `latest` | no | Image tag to run; pin in production, change to roll back |
@@ -251,11 +253,11 @@ Setup, credentials (`RM_URL`, `RM_USERNAME`, `RM_PASSWORD`, `RM_API_KEY`) and cl
 
 ## Development
 
-Python 3.13 and Node 22, matching the images.
+Python 3.15 and Node 22, matching the images.
 
 ```bash
 # Python
-python3.13 -m venv .venv && source .venv/bin/activate
+python3.15 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 
 # API
@@ -282,9 +284,23 @@ API_URL=http://127.0.0.1:8000 RELIABILITY_API_KEY=dev-key UI_PASSWORD=dev npm ru
 | `make build` | Build both images locally, tagged `:<VERSION>` |
 | `make smoke` | Smoke-test the built images in a throwaway compose project |
 | `make push` | Multi-arch build and push `:<VERSION>` and `:latest` (asks to confirm) |
+| `make hub-docs` | Publish `docs/dockerhub.md` to both Docker Hub pages (asks for an access token) |
 | `make up` / `make down` / `make logs` | Run, stop (volumes kept) and follow the stack |
 | `make backup` / `make restore FILE=...` | Back up or restore the data volumes |
 | `make clean` | Remove local images and caches |
+
+### Spec-driven development
+
+[`openspec/specs/`](openspec/specs) states what the system must do: 11 capabilities, each with testable scenarios. Every scenario is linked to a test by a comment (`# spec: <capability>/<scenario name>`), and `tests/unit/test_spec_coverage.py` fails when a scenario has no test.
+
+| Step | Command |
+|------|---------|
+| List the specs | `openspec list --specs` |
+| Propose a change | `openspec new change <name>`, then write the proposal, spec deltas, design and tasks |
+| Check it | `openspec validate --all --strict` |
+| Merge it into the specs once built and tested | `openspec archive <name>` |
+
+Claude Code users can run `/opsx:propose`, `/opsx:apply` and `/opsx:archive` instead.
 
 ## Operations
 

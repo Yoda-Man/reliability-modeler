@@ -163,7 +163,7 @@ def _analysis_id(analysis_id: str) -> str:
 @mcp.tool()
 def list_keystone_failures(analysis_id: str = "latest", limit: int = 10) -> dict:
     """Failure categories of one analysis (default: the newest) ranked by PageRank in the failure
-    network. Keystone (top 20%) categories trigger the most downstream failures, so fixing them
+    network. Keystone (top 20% and above average) categories trigger the most downstream failures, so fixing them
     helps most; bridges link otherwise separate failure clusters. Follow up with
     get_failure_context(category) to see the stack traces behind a category."""
     aid = _analysis_id(analysis_id)
@@ -188,8 +188,8 @@ def get_failure_context(category: str, analysis_id: str = "latest", limit: int =
 
 @mcp.tool()
 def get_analysis_brief(analysis_id: str = "latest") -> dict:
-    """Everything about one analysis (default: the newest) in one call: failures, MTBF, best model and
-    expected remaining failures, reliability trend for that source, top 5 issues, keystone categories,
+    """Everything about one analysis (default: the newest) in one call: failures, MTBF, best model with the
+    failures it expects in the forecast period, reliability trend for that source, top 5 issues, keystone categories,
     warnings about data quality, ignored noise, and concrete next steps. Start here."""
     return _call("GET", f"/analyses/{urllib.parse.quote(_analysis_id(analysis_id), safe='')}/brief")
 

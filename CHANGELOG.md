@@ -5,9 +5,44 @@ All notable changes to the **Reliability Modeler** project will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.16.0] - 2026-12-22
+
+The system now has written specifications (`openspec/`), and every scenario in them is tied to a test. Writing them exposed the defects below, none of which the previous 310 tests caught. **Upgrade soon: this release fixes security issues.**
+
+### Security
+- **Next.js 16.3.8 -> 16.5.3**, which fixes a critical remote code execution flaw in image optimization.
+- **The Sentry token no longer follows redirects to other servers.** Redirects are only followed on the same server or between sentry.io servers, never to an unencrypted address.
+- **Other websites can no longer act with your login.** The UI refuses changes that a browser sends from another site.
+
+### Fixed: figures
+- **Quiet time counts.** The observation period now ends when the data is read, not at the last failure. 100 failures on day 1 of 30 gave an MTBF of 0.24 h; it is now 7.2 h. Forecasts start from now. Trend verdicts do not compare earlier runs with new ones.
+- **"Expected Failures" replaces "Predicted Residuals".** The old number was a 114-year total for Musa-Okumoto. The new one covers the forecast period you choose.
+- **Models are only shown when reliability growth is statistically significant** (Laplace trend test, 95%). Before, purely random failures produced a forecast 46% of the time.
+- **Short keywords match words**, so "Validation" is no longer filed under FileSystem because it contains "io".
+- Keystones and bridges are only marked when a category stands out, and strong links are no longer treated as long distances.
+- Cascade confidence is how often one failure is followed by the other.
+- Issue counts cover the analysed period only; shares could add up to more than 100%.
+
+### Fixed: reliability
+- Connections that drop while Sentry's answer is being read are retried.
+- Projects that cannot be read are named in a warning. If none can be read, the reason is shown instead of "no failures".
+- When Ignore rules match everything, the message says so.
+- The newest analysis and the order of trends no longer depend on file dates, which a restore can change.
+- The default request limit is 120 a minute (was 30, shared by everyone using the UI).
+- The UI and API log the same request identifier.
+
+### Changed
+- **Python 3.15** and current versions of all Python packages.
+- **BREAKING for API clients:** `total_expected_failures` is `null` for Musa-Okumoto. Use the new `expected_failures`.
+- The default rules file no longer files "unexpected token" under Authentication. Existing installations keep their own rules.
+
+### Added
+- Specifications for 11 capabilities, with a test that fails when a scenario is not covered.
+- Logo, banner and Docker Hub overview page (`docs/`), published with `make hub-docs`, and image metadata (title, description, author, license, links).
+
 ## [2.15.0] - 2026-10-20
 
-Agent-oriented analysis, driven by a real run (anchorstay: 1,006 failures came from just 11 distinct errors, two of them 98%).
+Agent-oriented analysis, driven by a real run in which two errors caused 98% of the failures.
 
 ### Added
 - **Top issues.** Failures are ranked by Sentry issue (`groupID`, already in the event list, so no extra Sentry calls): count, share, culprit, file location, first/last seen, burst flag, Sentry link. In the ingest response (`top_issues`), `GET /analyses/{id}/issues`, and a **Top Issues** card on the Dashboard.

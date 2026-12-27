@@ -107,14 +107,14 @@ function KPICard({ title, value, icon, description, tooltip }: {
 
 function GraphInsightCard({ graphReport }: { graphReport: GraphReport | null | undefined }) {
     const [expanded, setExpanded] = useState(false);
-    if (!graphReport || !graphReport.keystone_categories || graphReport.keystone_categories.length === 0) {
+    if (!graphReport?.keystone_categories?.length) {
         return (
             <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800/50 backdrop-blur-xl">
                 <div className="flex items-center space-x-2 mb-2">
                     <Network className="w-4 h-4 text-slate-500" />
                     <h3 className="text-sm font-semibold text-slate-400">Fault Network Intelligence</h3>
                 </div>
-                <p className="text-xs text-slate-500">Install networkx on the API server to unlock graph-powered insights.</p>
+                <p className="text-xs text-slate-500">{graphReport ? 'No category stands out: failures are spread evenly.' : 'Needs at least 5 failures in 2 or more categories.'}</p>
             </div>
         );
     }
@@ -358,9 +358,7 @@ export default function Dashboard({ data }: { data: AnalysisResults }) {
     const recentFailures = useMemo(() => data.categorized_failures.slice(-50).reverse(), [data.categorized_failures]);
     const caption = sampleCaption(data.categorized_failures.length, data.categorized_total);
     const mtbf = data.summary.duration_hours / (data.summary.total_failures || 1);
-    const residuals = bestModel?.total_expected_failures
-        ? Math.max(0, Math.round(bestModel.total_expected_failures - data.summary.total_failures))
-        : null;
+    const expected = bestModel?.expected_failures;
 
     return (
         <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
@@ -388,7 +386,7 @@ export default function Dashboard({ data }: { data: AnalysisResults }) {
                 <div role="note" className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-start space-x-3">
                     <AlertTriangle className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" />
                     <p className="text-sm text-amber-200">
-                        Some busy projects hit Sentry&apos;s event cap; the timeline was trimmed to a common start.
+                        Sentry&apos;s event cap was hit, so only the most recent part of the period was analysed.
                     </p>
                 </div>
             )}
@@ -413,9 +411,9 @@ export default function Dashboard({ data }: { data: AnalysisResults }) {
                 <KPICard title="MTBF" value={mtbf.toFixed(1) + 'h'}
                     icon={<Activity className="text-blue-500 w-4 h-4" />}
                     description="Mean time between failures" tooltip="Average hours between failures. Higher = more reliable." />
-                <KPICard title="Predicted Residuals" value={residuals !== null ? residuals.toString() : 'N/A'}
+                <KPICard title="Expected Failures" value={expected !== undefined ? Math.round(expected).toString() : 'N/A'}
                     icon={<TrendingDown className="text-rose-500 w-4 h-4" />}
-                    description="Failures remaining" tooltip="Statistical estimate of undiscovered faults." />
+                    description={data.future_hours ? `In the next ${data.future_hours}h` : 'In the forecast period'} tooltip="Failures the best model expects in the forecast period if nothing changes." />
                 <KPICard title="Best Model" value={bestModel ? bestModel.name.split('-')[0] : 'None'}
                     icon={<CheckCircle className="text-emerald-500 w-4 h-4" />}
                     description={bestModel ? `AIC: ${bestModel.aic.toFixed(1)}` : 'No model fitted'} tooltip="AIC measures fit quality. Lower is better." />

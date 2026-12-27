@@ -1,6 +1,6 @@
 # Reliability Modeler: User Manual
 
-Version 2.15.0
+Version 2.16.0
 
 ## 1. Introduction
 
@@ -48,7 +48,7 @@ The entry point. Connect a Sentry token once, pick an organisation and project f
 
 ### 5.2 Dashboard
 The primary view for analysis results.
-- **KPI Grid**: Total Failures, MTBF, Predicted Residuals, Best Fit Model, Failure Rate.
+- **KPI Grid**: Total Failures, MTBF, Expected Failures, Best Fit Model, Failure Rate.
 - **Growth Projection**: observed failures vs. model predictions.
 - **Failure Categories**: breakdown of failures by taxonomy.
 - **MTBF Trend**: how reliability changes over the observation window.
@@ -67,19 +67,19 @@ Cross-run comparison: is MTBF improving or degrading across analysis sessions?
 A record of past analysis sessions, searchable and paginated. Each entry has an ID such as `AN-20261010-142233-a1b2c3` (date, UTC time and a short unique suffix). Older entries have IDs without the suffix; both work. Analyses older than the retention period (90 days by default) are removed automatically.
 
 ### 5.5 Configurations
-- **Fault Taxonomy**: map keywords to categories (e.g. `Memory [leak, oom, heap]`). A line named `Ignore` (e.g. `Ignore [miner.invalid, origin http://5.]`) marks noise such as bot probes: matching events are left out of models, graphs and rankings and reported as ignored.
+- **Fault Taxonomy**: map keywords to categories (e.g. `Memory [leak, oom, heap]`). Keywords of up to 3 characters match whole words only, and 4-5 characters the start of a word. A line named `Ignore` (e.g. `Ignore [miner.invalid, origin http://5.]`) marks noise such as bot probes: matching events are left out of models, graphs and rankings and reported as ignored.
 - **Multi-Label Tagging**: allow a failure to belong to multiple categories.
 - **Advanced Engine Settings**: optimisation algorithm and fitting tolerance.
 
 Click **Save Changes** to apply. Saved settings persist across server restarts and upgrades.
 
 ### 5.6 Methodology
-A guide to the underlying maths: GO vs. MO, AIC for model selection, and how to read intensity and residuals.
+A guide to the underlying maths: GO vs. MO, AIC for model selection, and how to read intensity and expected failures.
 
 ## 6. Interpreting results
 
 - **MTBF (higher is better)**: average hours between failures.
-- **Predicted Residuals**: estimated undiscovered faults remaining.
+- **Expected Failures**: how many failures the best model expects in the forecast period if nothing changes.
 - **AIC (lower is better)**: which model fits your data best; the "Best" badge marks the winner.
 - **Keystone categories**: fixing these has the greatest ripple effect across your system.
 - **Cascades**: patterns like `Auth -> Database -> Memory` that show which failures trigger others.
@@ -92,7 +92,7 @@ When something fails, the affected panel shows a red error box with the message 
 |---------------------|---------|------------|
 | "No failure events found" | Sentry returned no events for that org/project/window | Check the slugs (case-sensitive) or widen the window |
 | "Failed to pull data from Sentry" / HTTP 502 | Sentry rejected or failed the request (token, permissions, slug, outage) | Retry later; if it persists, contact your administrator |
-| "Model failed to converge" | Too few events (fewer than 3) | Use a busier project or a wider window |
+| "Model failed to converge" | Too few events, or failures are not clearly decreasing | Use a busier project or a wider window |
 | HTTP 401 | The server rejected the request's credentials | Reload the page and sign in again; if it persists, contact your administrator |
 | HTTP 413 "Request body too large" | Submitted data (usually a very large taxonomy) is too big | Shorten the taxonomy |
 | HTTP 429 "Too many requests" | You sent many requests in a short time | Wait a minute and try again |

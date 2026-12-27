@@ -37,8 +37,8 @@ class CentralityScoreType(graphene.ObjectType):
     pagerank = graphene.Float(description="PageRank centrality (0-1)")
     betweenness = graphene.Float(description="Betweenness centrality (0-1)")
     degree = graphene.Int(description="Weighted degree in co-occurrence graph")
-    is_keystone = graphene.Boolean(description="Top 20% by PageRank")
-    is_bridge = graphene.Boolean(description="Top 20% by betweenness")
+    is_keystone = graphene.Boolean(description="Top 20% by PageRank and above average")
+    is_bridge = graphene.Boolean(description="Top 20% by betweenness and between other categories")
 
 
 class CascadeChainType(graphene.ObjectType):

@@ -73,5 +73,5 @@ args = ["<repo>/mcp_server/server.py"]
 ## Test
 
 ```bash
-cd mcp_server && .venv/bin/pip install pytest==9.1.1 && .venv/bin/python -m pytest -q test_server.py
+cd mcp_server && .venv/bin/pip install pytest==9.2.0 && .venv/bin/python -m pytest -q test_server.py
 ```

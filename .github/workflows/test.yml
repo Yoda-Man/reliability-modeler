@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PYTHON_VERSION: "3.13"   # must match the API image (python:3.13-slim)
+  PYTHON_VERSION: "3.15"   # must match the API image (python:3.15-slim)
   NODE_VERSION: "22"       # must match the UI image (node:22-alpine)
 
 jobs:
@@ -70,7 +70,7 @@ jobs:
       - name: Install and test
         working-directory: mcp_server
         run: |
-          pip install -r requirements.txt pytest==9.1.1
+          pip install -r requirements.txt pytest==9.2.0
           python -m pytest -q test_server.py
 
   api-integration:

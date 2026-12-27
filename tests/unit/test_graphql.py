@@ -107,13 +107,19 @@ def test_schema_query_keystone_categories():
     gql.forget_analyses([analysis_id])
 
 
+def _keystone_sample():
+    """'Database' occurs with two categories that rarely occur together."""
+    pairs = ["Database, Network"] * 10 + ["Database, Memory"] * 10 + ["Memory, Network"] * 3
+    return [("2025-01-01T00:00:00", i * 10.0, cats, "") for i, cats in enumerate(pairs)]
+
+
 def test_cross_analysis_keystone_frequency():
     """Categories that are keystone in multiple analyses should rank first."""
     # Two analyses that both have 'Database' as a keystone category
     id1 = "AN-20250101-000006"
     id2 = "AN-20250101-000007"
-    store_analysis_data(id1, _sample_categorized())
-    store_analysis_data(id2, _sample_categorized())
+    store_analysis_data(id1, _keystone_sample())
+    store_analysis_data(id2, _keystone_sample())
 
     query = '{ keystoneCategoriesAcross(limit: 10) { node keystoneCount totalAnalyses } }'
     result = schema.execute(query)
@@ -123,9 +129,7 @@ def test_cross_analysis_keystone_frequency():
     assert isinstance(rows, list)
     assert len(rows) > 0, "Should return at least one category"
     assert rows[0]["totalAnalyses"] == 2, "Both analyses should be examined"
-    # Every row should have a keystone count between 1 and total analyses
-    for row in rows:
-        assert 1 <= row["keystoneCount"] <= 2
+    assert [(r["node"], r["keystoneCount"]) for r in rows] == [("Database", 2)]
 
     # Cleanup
     (_analyses_dir() / f"{id1}.json").unlink(missing_ok=True)
@@ -139,6 +143,7 @@ def test_path_traversal_rejected():
         assert get_categorized_data(bad) is None, f"Should reject {bad!r}"
 
 
+# spec: failure-network/Schema discovery
 def test_introspection_rejected():
     """Introspection queries are blocked (schema disclosure); __typename is allowed."""
     body, ok = gql.execute_query('{ __schema { types { name } } }')
@@ -188,6 +193,7 @@ def test_store_primes_report_cache(monkeypatch):
     assert gql.get_failure_report(aid) is report
 
 
+# spec: failure-network/Excessive query
 def test_graph_field_limit_counts_aliases():
     aid = "AN-20250101-000021"
     store_analysis_data(aid, _sample_categorized())

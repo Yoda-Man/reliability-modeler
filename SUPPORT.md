@@ -2,7 +2,7 @@
 
 Reference for operators: architecture, persistence, monitoring, logging, troubleshooting and capacity. Step-by-step procedures (deploy, upgrade, rollback, secret rotation, backup/restore, incident table) are in [`RUNBOOK.md`](RUNBOOK.md).
 
-Applies to version **2.15.0**.
+Applies to version **2.16.0**.
 
 ## 1. Service overview
 
@@ -15,7 +15,7 @@ Browser ──Basic auth──▶ UI (Next.js) :3000 ──/api/* proxy──▶
 ```
 
 - **UI**: Next.js server. Enforces HTTP Basic auth (`UI_USERNAME`/`UI_PASSWORD`) on every route except `/healthz`. Proxies `/api/*` to `API_URL` and injects `RELIABILITY_API_KEY` server-side. Only GET/POST are proxied, bodies are limited to 1 MiB, timeout `PROXY_TIMEOUT_MS` (default 250 s). The client address forwarded to the API (`X-Forwarded-For`, used for per-IP rate limiting) is the socket address; an incoming `X-Forwarded-For` is honoured only with `TRUST_PROXY=true` (set it only behind a reverse proxy that sets that header itself).
-- **API**: Python 3.13 FastAPI. CPU-bound (scipy fits, matplotlib rendering); analysis runs in a worker thread so `/health` stays responsive. Requires `X-API-Key` on every route except `/health` and `/health/live`.
+- **API**: Python 3.15 FastAPI. CPU-bound (scipy fits, matplotlib rendering); analysis runs in a worker thread so `/health` stays responsive. Requires `X-API-Key` on every route except `/health` and `/health/live`.
 - **Data source**: Sentry, pulled on demand. No CSV upload, no CLI.
 - **No database**: state is files on two volumes.
 
@@ -75,7 +75,7 @@ UI pod: liveness/readiness `GET /healthz` on port 3000; `API_URL` pointing at th
 ```json
 {
   "status": "degraded",
-  "version": "2.15.0",
+  "version": "2.16.0",
   "timestamp": "2026-10-10T14:22:33.123456+00:00",
   "checks": {
     "output_writable": true,

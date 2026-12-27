@@ -11,7 +11,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -49,6 +49,7 @@ def _assert_detail(resp, status):
 # ── Startup / auth ───────────────────────────────────────────────────────────
 
 class TestAuth:
+    # spec: access-control/No key configured
     def test_refuses_to_start_without_key(self, api_module, monkeypatch):
         monkeypatch.delenv("RELIABILITY_API_KEY", raising=False)
         monkeypatch.delenv("ALLOW_INSECURE_NO_AUTH", raising=False)
@@ -65,6 +66,7 @@ class TestAuth:
         monkeypatch.setenv("RELIABILITY_API_KEY", " abc ")
         assert api_module.load_api_key() == "abc"
 
+    # spec: access-control/Missing or wrong key
     @pytest.mark.parametrize("method,path", [
         ("GET", "/config"), ("POST", "/config"), ("GET", "/logs"), ("GET", "/trends"),
         ("POST", "/logs/prune"), ("POST", "/ingest/sentry"), ("GET", "/ingest/sentry/projects"), ("GET", "/ingest/sentry/organizations"), ("GET", "/config/sentry"), ("GET", "/analyses/latest/context?category=x"), ("GET", "/analyses/latest/issues"), ("GET", "/analyses/latest/brief"), ("POST", "/config/sentry"),
@@ -76,6 +78,7 @@ class TestAuth:
         assert _assert_detail(resp, 401) == "Invalid or missing API key"
         assert resp.headers.get("X-Request-ID")
 
+    # spec: access-control/Missing or wrong key
     def test_401_with_wrong_key(self, anon_client):
         _assert_detail(anon_client.get("/config", headers={"X-API-Key": "nope"}), 401)
 
@@ -115,6 +118,7 @@ class TestRequestIdAndErrors:
     def test_method_not_allowed_uniform(self, client):
         _assert_detail(client.put("/config"), 405)
 
+    # spec: service-health/Unexpected error
     def test_unhandled_exception_sanitized_500(self, api_module, client, monkeypatch):
         def boom():
             raise RuntimeError("secret internals /etc/passwd")
@@ -125,6 +129,7 @@ class TestRequestIdAndErrors:
         assert "secret" not in resp.text
         assert resp.headers["X-Request-ID"] == "req-42"
 
+    # spec: service-health/Invalid input
     def test_validation_errors_are_strings(self, client):
         detail = _assert_detail(client.post("/ingest/sentry", json={"project": "p"}), 422)
         assert "org" in detail
@@ -133,6 +138,7 @@ class TestRequestIdAndErrors:
 # ── Rate limiting ────────────────────────────────────────────────────────────
 
 class TestRateLimit:
+    # spec: access-control/Too many requests
     def test_limit_enforced(self, api_module, client, monkeypatch):
         monkeypatch.setattr(api_module, "RATE_LIMIT_PER_MINUTE", 3)
         for _ in range(3):
@@ -146,6 +152,7 @@ class TestRateLimit:
         for _ in range(5):
             assert client.get("/health/live").status_code == 200
 
+    # spec: access-control/Forged client address
     def test_xff_honoured_only_when_authenticated(self, api_module, client, anon_client, monkeypatch):
         monkeypatch.setattr(api_module, "RATE_LIMIT_PER_MINUTE", 2)
         # Authenticated (UI proxy): each forwarded client gets its own bucket.
@@ -163,11 +170,13 @@ class TestRateLimit:
 # ── Body limit ───────────────────────────────────────────────────────────────
 
 class TestBodyLimit:
+    # spec: access-control/Oversized body
     def test_content_length_over_limit(self, api_module, client, monkeypatch):
         monkeypatch.setattr(api_module, "MAX_BODY_BYTES", 100)
         resp = client.post("/config", json={"content": "A [b]\n" * 50})
         assert "too large" in _assert_detail(resp, 413)
 
+    # spec: access-control/Oversized body
     def test_chunked_body_over_limit(self, api_module, client, monkeypatch):
         monkeypatch.setattr(api_module, "MAX_BODY_BYTES", 100)
 
@@ -192,10 +201,11 @@ class TestBodyLimit:
 # ── Health / metrics ─────────────────────────────────────────────────────────
 
 class TestHealth:
+    # spec: service-health/Not connected to Sentry
     def test_degraded_without_sentry_token(self, client):
         body = client.get("/health").json()
         assert body["status"] == "degraded"
-        assert body["version"] == "2.15.0"
+        assert body["version"] == "2.16.0"
         assert body["checks"] == {"output_writable": True, "config_readable": True,
                                   "sentry_token_configured": False}
         assert body["timestamp"].endswith("+00:00")
@@ -213,6 +223,7 @@ class TestHealth:
         assert body["status"] == "error"
         assert body["checks"]["config_readable"] is False
 
+    # spec: service-health/Storage not writable
     def test_503_when_output_not_writable(self, client, tmp_path, monkeypatch):
         blocker = tmp_path / "blocker"
         blocker.write_text("not a dir")
@@ -223,10 +234,11 @@ class TestHealth:
 
     def test_version_single_source(self, api_module):
         import modeler
-        assert api_module.app.version == modeler.__version__ == "2.15.0"
+        assert api_module.app.version == modeler.__version__ == "2.16.0"
 
 
 class TestMetrics:
+    # spec: service-health/Metrics
     def test_prometheus_format(self, client):
         client.get("/health/live")
         client.get("/nope")
@@ -244,6 +256,7 @@ class TestMetrics:
 # ── Config ───────────────────────────────────────────────────────────────────
 
 class TestConfig:
+    # spec: failure-categorization/First start
     def test_startup_seeds_taxonomy(self, client, isolated_dirs):
         seeded = isolated_dirs["config"] / "fault_categories.conf"
         assert seeded.read_text() == (REPO_ROOT / "fault_categories.conf").read_text()
@@ -252,6 +265,7 @@ class TestConfig:
         assert body["settings"] == {"multi_label": False, "optimization_method": "L-BFGS-B",
                                     "tolerance": 1e-6}
 
+    # spec: failure-categorization/Restart keeps edits
     def test_seed_does_not_overwrite(self, api_module, isolated_dirs):
         cfg = isolated_dirs["config"]
         cfg.mkdir(parents=True)
@@ -286,6 +300,13 @@ class TestConfig:
     ])
     def test_post_invalid_rejected(self, client, payload):
         _assert_detail(client.post("/config", json=payload), 422)
+
+    # spec: failure-categorization/Malformed rule
+    def test_malformed_rule_names_the_line_and_keeps_the_old_rules(self, client):
+        before = client.get("/config").json()["content"]
+        detail = _assert_detail(client.post("/config", json={"content": "Database [db]\nbroken line"}), 422)
+        assert "line 2" in detail
+        assert client.get("/config").json()["content"] == before
 
     def test_comma_in_category_name_rejected(self, client, isolated_dirs):
         before = (isolated_dirs["config"] / "fault_categories.conf").read_text()
@@ -329,6 +350,7 @@ def sentry_token(monkeypatch):
 
 
 class TestIngestValidation:
+    # spec: failure-ingestion/Invalid request
     @pytest.mark.parametrize("payload", [
         {"project": "p"},
         {"org": "o"},
@@ -349,6 +371,7 @@ class TestIngestValidation:
         detail = _assert_detail(client.post("/ingest/sentry", json={"org": "o", "project": "p"}), 503)
         assert "SENTRY_AUTH_TOKEN" in detail
 
+    # spec: failure-categorization/Rules are missing
     def test_taxonomy_not_loaded(self, client, sentry_token, isolated_dirs):
         (isolated_dirs["config"] / "fault_categories.conf").write_text("# empty\n")
         resp = client.post("/ingest/sentry", json={"org": "o", "project": "p"})
@@ -406,15 +429,63 @@ class TestIngestPipeline:
         assert body["future_hours"] == 250
         assert body["truncated"] is False
 
+    # spec: reliability-forecast/No model fits
     def test_no_valid_fit_returns_empty_models(self, api_module, client, sentry_token, monkeypatch):
         """Evenly spaced events (constant rate) have no reliability-growth fit."""
         t = np.linspace(0, 720, 100)
-        t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        t0 = datetime.now(timezone.utc) - timedelta(hours=720)
         cat = [(t0.isoformat(), float(x), "Database" if i % 2 else "Network", "d") for i, x in enumerate(t)]
         monkeypatch.setattr(api_module, "load_sentry_failures", lambda *a, **k: (t, cat, t0, [], False))
         resp = client.post("/ingest/sentry", json={"org": "o", "project": "p"})
         assert resp.status_code == 200 and resp.json()["models"] == []
 
+    def _ingest(self, api_module, client, monkeypatch, t, hours_ago, **payload):
+        t0 = datetime.now(timezone.utc) - timedelta(hours=hours_ago)
+        cat = [(t0.isoformat(), float(x), "Database", "d") for x in t]
+        monkeypatch.setattr(api_module, "load_sentry_failures", lambda *a, **k: (t, cat, t0, [], False))
+        return client.post("/ingest/sentry", json={"org": "o", "project": "p", **payload}).json()
+
+    # spec: reliability-forecast/Quiet since the last failure
+    def test_quiet_time_counts_and_forecast_starts_now(self, api_module, client, sentry_token, monkeypatch):
+        t = np.sort(np.random.default_rng(1).uniform(0, 24, 100))  # 100 failures on day 1, then silence
+        body = self._ingest(api_module, client, monkeypatch, t, hours_ago=720, future_hours=500)
+        assert body["summary"]["duration_hours"] == pytest.approx(720, abs=0.1)
+        run = client.get("/trends").json()["runs"][0]
+        assert run["mtbf_hours"] == pytest.approx(7.2, abs=0.01)
+        go = next(m for m in body["models"] if m["id"] == "go")
+        assert go["expected_failures"] < 1  # failures died out weeks ago
+
+    # spec: reliability-forecast/Expected failures
+    def test_expected_failures_cover_the_forecast_period(self, api_module, client, sentry_token, monkeypatch):
+        T, lam, theta = 720.0, 3.0, 0.01  # exact quantiles of a Musa-Okumoto process
+        n = int(np.log1p(lam * theta * T) / theta)
+        t = np.expm1(theta * (np.arange(n) + 0.5)) / (lam * theta)
+        body = self._ingest(api_module, client, monkeypatch, t, hours_ago=T, future_hours=1000)
+        mo = next(m for m in body["models"] if m["id"] == "mo")
+        truth = (np.log1p(lam * theta * (T + 1000)) - np.log1p(lam * theta * T)) / theta
+        assert mo["expected_failures"] == pytest.approx(truth, rel=0.03)
+        assert mo["total_expected_failures"] is None
+
+    # spec: failure-ingestion/Some projects cannot be read
+    def test_missing_projects_are_named_in_a_warning(self, api_module, client, sentry_token, monkeypatch):
+        def fake_all(*a, event_index=None, **k):
+            event_index["skipped"] = [{"project": "billing", "reason": "Sentry denied access (403)."}]
+            return (*_synthetic_sentry(), {"web": 40}, False)
+        monkeypatch.setattr(api_module, "load_sentry_failures_all", fake_all)
+        warnings = client.post("/ingest/sentry", json={"org": "o", "project": "all"}).json()["warnings"]
+        assert any(w["code"] == "projects_skipped" and "billing (Sentry denied access (403))" in w["message"]
+                   for w in warnings)
+
+    # spec: failure-ingestion/Everything is ignored
+    def test_fully_ignored_data_is_explained(self, api_module, client, sentry_token, monkeypatch):
+        def fake(*a, event_index=None, **k):
+            event_index["ignored"] = {"probe": [0.0] * 7}
+            return np.array([]), [], datetime.now(timezone.utc), [], False
+        monkeypatch.setattr(api_module, "load_sentry_failures", fake)
+        detail = _assert_detail(client.post("/ingest/sentry", json={"org": "o", "project": "p"}), 400)
+        assert "All 7 events" in detail and "Ignore" in detail
+
+    # spec: reliability-forecast/Analysis times out
     def test_timed_out_analysis_stops_and_is_not_archived(self, api_module, client, sentry_token,
                                                           monkeypatch, isolated_dirs):
         release, done, outcome = threading.Event(), threading.Event(), {}
@@ -470,6 +541,7 @@ class TestIngestPipeline:
         monkeypatch.setattr(api_module, "load_sentry_failures", lambda *a, **k: (*_synthetic_sentry(), True))
         assert client.post("/ingest/sentry", json={"org": "acme", "project": "p"}).json()["truncated"] is True
 
+    # spec: failure-ingestion/No events
     def test_no_events(self, api_module, client, sentry_token, monkeypatch):
         monkeypatch.setattr(api_module, "load_sentry_failures",
                             lambda *a, **k: (np.array([]), [], datetime.now(timezone.utc), [], False))
@@ -498,6 +570,7 @@ class TestIngestPipeline:
         assert _assert_detail(client.post("/ingest/sentry", json={"org": "o", "project": "p"}),
                               500) == "taxonomy not loaded"
 
+    # spec: failure-ingestion/Request times out while reading
     def test_fetch_timeout_sets_cancel_flag(self, api_module, client, sentry_token, monkeypatch):
         seen = {}
 
@@ -597,6 +670,7 @@ class TestFailureContext:
         assert saved["org"] == "acme" and saved["samples"] == {"Database": [self.REF]}
         assert saved["source"] == "sentry://acme/web (30d)" and saved["issues"] == []
 
+    # spec: issue-insights/Some events are gone
     def test_returns_live_context_and_keeps_partial_results(self, api_module, client, sentry_token, isolated_dirs,
                                                             monkeypatch):
         self._store(isolated_dirs)
@@ -613,6 +687,7 @@ class TestFailureContext:
         assert [e["event_id"] for e in body["events"]] == ["a" * 32]
         assert body["errors"] == [{"event_id": "b" * 32, "detail": "Sentry event not found (404). Check the slug."}]
 
+    # spec: issue-insights/Newest analysis
     def test_latest_and_limit(self, api_module, client, sentry_token, isolated_dirs, monkeypatch):
         self._store(isolated_dirs)
         monkeypatch.setattr(api_module, "get_event_context", lambda o, p, e, *a: {"event_id": e})
@@ -643,6 +718,7 @@ class TestFailureContext:
         self._store(isolated_dirs)
         _assert_detail(client.get(f"/analyses/{self.AID}/context", params={"category": "Database"}), 503)
 
+    # spec: analysis-history/Expired results
     def test_samples_are_pruned_with_retention(self, api_module, isolated_dirs):
         self._store(isolated_dirs)
         f = isolated_dirs["output"] / "samples" / f"{self.AID}.json"
@@ -660,15 +736,17 @@ class TestAgentInsights:
                 "last_seen": "2026-10-19T00:00:00Z", "sample_event_id": gid.rjust(32, "0"), "burst": burst,
                 "sentry_url": f"https://acme.sentry.io/issues/{gid}/", **({"share": share} if share is not None else {})}
 
+    # spec: issue-insights/Catch-all categories dominate
+    # spec: issue-insights/One issue dominates
     def test_ingest_returns_top_issues_warnings_and_ignored(self, api_module, client, sentry_token, isolated_dirs,
                                                             monkeypatch):
         t, cat, t0, cats = _synthetic_sentry(n=40)
         cat = [(r[0], r[1], "General Error", r[3]) for r in cat]
 
         def fake(org, project, token, config_path, days, multi_label, cancel_event=None, event_index=None):
-            event_index["issues"] = {"1": dict(self._issue("1", "Invariant failed", 30), _times=[0.0] * 30),
-                                     "2": dict(self._issue("2", "CORS rejected", 10), _times=[])}
-            event_index["ignored"] = {"count": 4, "titles": {"miner.invalid probe": 4}}
+            event_index["issues"] = {"1": dict(self._issue("1", "x", 0), _times={"Invariant failed": [0.0] * 30}),
+                                     "2": dict(self._issue("2", "x", 0), _times={"CORS rejected": [0.0] * 10})}
+            event_index["ignored"] = {"miner.invalid probe": [0.0] * 4}
             return t, cat, t0, cats, False
         monkeypatch.setattr(api_module, "load_sentry_failures", fake)
         body = client.post("/ingest/sentry", json={"org": "acme", "project": "node"}).json()
@@ -688,8 +766,9 @@ class TestAgentInsights:
                              self._issue("2", "CORS rejected", 280, category="Network", share=0.28)],
                   "ignored": {"count": 0, "top_titles": []},
                   "warnings": [{"code": "coarse_taxonomy", "message": "too coarse"}],
-                  "models": [{"name": "Goel-Okumoto", "aic": 10.0, "total_expected_failures": 1100.0},
-                             {"name": "Musa-Okumoto", "aic": 12.0, "total_expected_failures": 1300.0}],
+                  "future_hours": 500,
+                  "models": [{"name": "Goel-Okumoto", "aic": 10.0, "total_expected_failures": 1100.0, "expected_failures": 40.0},
+                             {"name": "Musa-Okumoto", "aic": 12.0, "total_expected_failures": None, "expected_failures": 90.0}],
                   "keystones": [{"name": "General Error", "pagerank": 0.5, "is_bridge": True}],
                   "top_cascade": None, **extra}
         (d / f"{self.AID}.json").write_text(json.dumps(stored))
@@ -706,6 +785,7 @@ class TestAgentInsights:
         (d / f"{self.AID}.json").write_text(json.dumps({"org": "acme", "samples": {}}))
         assert "before 2.15" in _assert_detail(client.get(f"/analyses/{self.AID}/issues"), 404)
 
+    # spec: issue-insights/Stack trace of an issue
     def test_issue_context_fetches_the_issue_sample(self, api_module, client, sentry_token, isolated_dirs,
                                                     monkeypatch):
         self._store(isolated_dirs)
@@ -717,29 +797,43 @@ class TestAgentInsights:
         assert body["issue"]["title"] == "CORS rejected" and body["event"]["event_id"] == "2".rjust(32, "0")
         _assert_detail(client.get(f"/analyses/{self.AID}/issues/999/context"), 404)
 
+    # spec: issue-insights/Brief
+    # spec: reliability-forecast/Best model
     def test_brief_combines_everything(self, client, isolated_dirs):
         self._store(isolated_dirs)
         _write_log(isolated_dirs["output"], self.AID, 1000, 660.0, file="sentry://acme/node (30d)")
         b = client.get("/analyses/latest/brief").json()
         assert b["analysis_id"] == self.AID and b["source"] == "sentry://acme/node (30d)"
         assert b["mtbf_hours"] == 0.66 and b["trend"] == "single_run"
-        assert b["best_model"] == {"name": "Goel-Okumoto", "aic": 10.0, "expected_remaining": 100.0}
+        assert b["best_model"] == {"name": "Goel-Okumoto", "aic": 10.0, "forecast_hours": 500,
+                                   "expected_failures": 40.0, "expected_remaining": 100.0}
         assert [i["group_id"] for i in b["top_issues"]] == ["1", "2"]
         assert b["next_steps"][0].startswith('Fix "Invariant failed" (700 events, 70%)')
         assert 'get_issue_context(group_id="1")' in b["next_steps"][0]
         assert any("taxonomy" in step for step in b["next_steps"])
 
+    # spec: issue-insights/Tiny issues are not recommended
     def test_brief_only_recommends_issues_above_one_percent(self, client, isolated_dirs):
         self._store(isolated_dirs, issues=[self._issue("1", "Big", 700, share=0.7),
                                            self._issue("3", "Tiny", 4, share=0.004)])
         steps = client.get(f"/analyses/{self.AID}/brief").json()["next_steps"]
         assert any('"Big"' in st for st in steps) and not any('"Tiny"' in st for st in steps)
 
+    # spec: reliability-forecast/No finite total
+    @pytest.mark.parametrize("stored_total", [None, 1772.0])  # before 2.16 a 114-year total was stored
+    def test_brief_gives_no_remaining_number_without_a_finite_total(self, client, isolated_dirs, stored_total):
+        self._store(isolated_dirs, models=[{"name": "Musa-Okumoto", "aic": 1.0, "total_expected_failures": stored_total,
+                                            "expected_failures": 90.0}])
+        _write_log(isolated_dirs["output"], self.AID, 1000, 660.0)
+        best = client.get("/analyses/latest/brief").json()["best_model"]
+        assert best["expected_failures"] == 90.0 and best["expected_remaining"] is None
+
     def test_brief_without_models_says_so(self, client, isolated_dirs):
         self._store(isolated_dirs, models=[], warnings=[])
         steps = client.get(f"/analyses/{self.AID}/brief").json()["next_steps"]
         assert any("No reliability-growth model" in step for step in steps)
 
+    # spec: issue-insights/Healthy analysis
     def test_warnings_quiet_for_healthy_analysis(self, api_module):
         cat = [("t", float(i), ["Database", "Network", "Memory"][i % 3], "d") for i in range(30)]
         issues = [dict(self._issue(str(g), f"bug {g}", 10, category="Database")) for g in range(3)]
@@ -759,6 +853,8 @@ class TestSentryTokenFromUI:
     def test_status_when_nothing_configured(self, client):
         assert client.get("/config/sentry").json() == {"configured": False, "source": "none", "token_type": "none"}
 
+    # spec: sentry-connection/Valid token is saved
+    # spec: sentry-connection/Status hides the token
     def test_save_checks_with_sentry_stores_privately_and_never_echoes(self, api_module, client, isolated_dirs,
                                                                        monkeypatch):
         seen = []
@@ -785,15 +881,18 @@ class TestSentryTokenFromUI:
         assert client.post("/ingest/sentry", json={"org": "acme", "project": "web"}).status_code == 200
         assert used["token"] == self.TOKEN
 
+    # spec: sentry-connection/Environment token wins
     def test_environment_token_wins_and_cannot_be_overwritten(self, client, sentry_token):
         assert client.get("/config/sentry").json()["source"] == "environment"
         _assert_detail(client.post("/config/sentry", json={"token": self.TOKEN}), 409)
 
+    # spec: sentry-connection/Organization token is explained
     def test_organization_token_rejected_with_explanation(self, client, isolated_dirs):
         detail = _assert_detail(client.post("/config/sentry", json={"token": "sntrys_xyz"}), 422)
         assert "organization token" in detail
         assert not (isolated_dirs["config"] / "sentry_token").exists()
 
+    # spec: sentry-connection/Rejected token is not saved
     def test_token_sentry_rejects_is_not_saved(self, api_module, client, isolated_dirs, monkeypatch):
         def fail(*a):
             raise api_module.SentryError("Sentry authentication failed (401).")
@@ -804,6 +903,7 @@ class TestSentryTokenFromUI:
     def test_malformed_token_rejected(self, client):
         assert client.post("/config/sentry", json={"token": "abc def\n"}).status_code == 422
 
+    # spec: sentry-connection/Token can be removed
     def test_remove(self, api_module, client, isolated_dirs, monkeypatch):
         self._accept(api_module, monkeypatch)
         client.post("/config/sentry", json={"token": self.TOKEN})
@@ -863,12 +963,12 @@ class TestSentryProjects:
 # ── Logs / prune / trends ────────────────────────────────────────────────────
 
 def _write_log(output_dir: Path, log_id: str, tf: int, dh: float, date="2026-01-01 00:00", mtime=None,
-               file="sentry://x"):
+               file="sentry://x", **summary):
     d = output_dir / "logs"
     d.mkdir(parents=True, exist_ok=True)
     p = d / f"{log_id}.json"
     p.write_text(json.dumps({"id": log_id, "date": date, "file": file, "status": "Completed",
-                             "summary": {"total_failures": tf, "duration_hours": dh}}))
+                             "summary": {"total_failures": tf, "duration_hours": dh, **summary}}))
     if mtime is not None:
         os.utime(p, (mtime, mtime))
     return p
@@ -878,6 +978,7 @@ class TestLogsAndTrends:
     def test_logs_empty(self, client):
         assert client.get("/logs").json() == {"total": 0, "logs": []}
 
+    # spec: analysis-history/Damaged record
     def test_logs_pagination_and_corrupt_skipped(self, client, isolated_dirs, caplog):
         out = isolated_dirs["output"]
         for i in range(5):
@@ -889,6 +990,7 @@ class TestLogsAndTrends:
         assert [e["id"] for e in body["logs"]] == ["AN-20260104-000000", "AN-20260103-000000"]
         assert "corrupt" in caplog.text
 
+    # spec: analysis-history/Runs in the same minute
     def test_logs_same_minute_newest_first(self, client, isolated_dirs):
         """Runs in the same minute share a 'date'; the ID's seconds must order them."""
         out = isolated_dirs["output"]
@@ -910,6 +1012,7 @@ class TestLogsAndTrends:
         _write_log(out, "AN-20260104-000000", 10, 10.0, mtime=4000)
         assert client.get("/trends").json()["trend"] == "stable"
 
+    # spec: analysis-history/Different projects
     def test_trends_grouped_by_source(self, client, isolated_dirs):
         out = isolated_dirs["output"]
         _write_log(out, "AN-20260101-000000", 10, 10.0, mtime=1000, file="sentry://o/web (30d)")
@@ -925,12 +1028,32 @@ class TestLogsAndTrends:
         assert body["trend"] == "improving" and body["num_runs"] == 2
         assert len(body["runs"]) == 3
 
+    # spec: analysis-history/Runs measured differently
+    def test_trend_ignores_runs_measured_the_old_way(self, client, isolated_dirs):
+        out = isolated_dirs["output"]
+        _write_log(out, "AN-20260101-000000", 100, 24.0)
+        _write_log(out, "AN-20260102-000000", 100, 720.0, observed_to="analysis")
+        body = client.get("/trends").json()
+        assert body["trend"] == "single_run" and len(body["runs"]) == 2
+        _write_log(out, "AN-20260103-000000", 200, 720.0, observed_to="analysis")
+        body = client.get("/trends").json()
+        assert body["trend"] == "degrading" and body["mtbf_change_pct"] == -50.0
+
+    # spec: analysis-history/Restored backup
+    def test_order_does_not_depend_on_file_times(self, client, isolated_dirs):
+        out = isolated_dirs["output"]
+        _write_log(out, "AN-20260102-000000", 5, 10.0, mtime=1000)  # restored first
+        _write_log(out, "AN-20260101-000000", 10, 10.0, mtime=9000)
+        assert client.get("/trends").json()["trend"] == "improving"
+
+    # spec: analysis-history/Figures are meaningless
     def test_mtbf_helper(self, api_module):
         assert api_module._mtbf_and_rate(10, 20.0) == (2.0, 0.5)
         assert api_module._mtbf_and_rate(1, 20.0) == (None, None)
         assert api_module._mtbf_and_rate(10, 0) == (None, None)
         assert api_module._mtbf_and_rate("x", 5) == (None, None)
 
+    # spec: analysis-history/Expired results
     def test_prune(self, api_module, client, isolated_dirs):
         out = isolated_dirs["output"]
         old = time.time() - 100 * 86400
@@ -954,6 +1077,7 @@ class TestLogsAndTrends:
         assert (out / "logs" / "AN-20260101-000000.json").exists()
         assert fresh.exists() and not stale.exists()
 
+    # spec: analysis-history/Too short a period
     def test_prune_default_and_validation(self, client):
         assert client.post("/logs/prune").json()["pruned"] == 0
         _assert_detail(client.post("/logs/prune", params={"retention_days": 3}), 422)
@@ -978,6 +1102,7 @@ class TestLogsAndTrends:
         assert result["logs"] == []
         assert "Failed to prune" in caplog.text
 
+    # spec: analysis-history/Retention switched off
     def test_retention_disabled_lifespan(self, api_module, monkeypatch, caplog):
         monkeypatch.setattr(api_module, "RETENTION_DAYS", 0)
         with TestClient(api_module.app, headers={"X-API-Key": API_KEY}) as c:
@@ -988,10 +1113,12 @@ class TestLogsAndTrends:
 # ── Reports ──────────────────────────────────────────────────────────────────
 
 class TestReport:
+    # spec: analysis-history/Attempt to read other files
     @pytest.mark.parametrize("bad", ["not-an-id", "AN-2026", "AN-20260101-000000-XYZ123", "...", "AN-20260101-000000.json"])
     def test_invalid_ids(self, client, bad):
         _assert_detail(client.get(f"/report/{bad}/html"), 400)
 
+    # spec: analysis-history/Attempt to read other files
     @pytest.mark.parametrize("path", ["/report/../../etc/passwd/html", "/report/..%2F..%2Fetc/html",
                                       "/report/%2e%2e/html"])
     def test_traversal_segments_never_reach_files(self, client, path):
@@ -1011,9 +1138,10 @@ class TestReport:
         for aid in ("AN-20260101-000000", "AN-20260101-000000-a1b2c3"):
             _write_log(out, aid, 12, 24.0)
             html = client.get(f"/report/{aid}/html").json()["html"]
-            assert aid in html and "UTC" in html and "2.15.0" in html
+            assert aid in html and "UTC" in html and "2.16.0" in html
             assert "data:image/png" not in html
 
+    # spec: analysis-history/Report
     def test_report_kpis_match_trends_and_na(self, client, isolated_dirs):
         out = isolated_dirs["output"]
         _write_log(out, "AN-20260101-000000", 12, 24.0)
@@ -1115,7 +1243,7 @@ def test_uvicorn_style_import_from_web_api_dir(tmp_path):
         cwd=REPO_ROOT / "web" / "api", env=env, capture_output=True, text=True, timeout=120,
     )
     assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip().endswith("2.15.0")
+    assert proc.stdout.strip().endswith("2.16.0")
 
 
 def test_import_refused_without_key(tmp_path):

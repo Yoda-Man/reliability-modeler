@@ -28,6 +28,7 @@ class NoopResizeObserver {
 }
 
 describe('LogsView', () => {
+  // spec: dashboard/Request fails
   it('shows an error state with status and detail on a non-OK response', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ detail: 'Failed to reach the API' }, 502)));
     render(<LogsView />);
@@ -102,7 +103,7 @@ function results(overrides: Partial<AnalysisResults> = {}): AnalysisResults {
   return {
     id: 'AN-20260101-000000-abcdef',
     summary: { total_failures: 500, duration_hours: 100, start_time: '2026-01-01T00:00:00Z' },
-    models: [{ id: 'go', name: 'Goel-Okumoto', aic: 10, total_expected_failures: 520, parameters: {} }],
+    models: [{ id: 'go', name: 'Goel-Okumoto', aic: 10, total_expected_failures: 520, expected_failures: 17.4, parameters: {} }],
     plots: {},
     categorized_failures: failures(100),
     categorized_total: 500,
@@ -113,6 +114,7 @@ function results(overrides: Partial<AnalysisResults> = {}): AnalysisResults {
 }
 
 describe('Dashboard', () => {
+  // spec: dashboard/No model on the dashboard
   it('renders without crashing when no model could be fitted', () => {
     vi.stubGlobal('ResizeObserver', NoopResizeObserver);
     render(<Dashboard data={results({ models: [] })} />);
@@ -121,6 +123,8 @@ describe('Dashboard', () => {
     expect(screen.getByText('500')).toBeTruthy();
   });
 
+  // spec: dashboard/Charts show a sample
+  // spec: dashboard/Expected failures are shown
   it('lists recent events newest first, captions truncated samples and shows the run horizon', () => {
     vi.stubGlobal('ResizeObserver', NoopResizeObserver);
     render(<Dashboard data={results({ truncated: true })} />);
@@ -129,8 +133,10 @@ describe('Dashboard', () => {
     expect(events[0]).toBe('event-99');
     expect(events[49]).toBe('event-50');
     expect(screen.getAllByText('(most recent 100 of 500 events)').length).toBeGreaterThan(0);
-    expect(screen.getByRole('note').textContent).toContain("hit Sentry's event cap");
+    expect(screen.getByRole('note').textContent).toContain("Sentry's event cap was hit");
     expect(screen.getByText(/Projected 1500h into the future/)).toBeTruthy();
+    expect(screen.getByText('17')).toBeTruthy();
+    expect(screen.getByText('In the next 1500h')).toBeTruthy();
     expect(screen.queryByRole('slider')).toBeNull();
   });
 });
@@ -189,23 +195,24 @@ describe('Sentry connection and pickers', () => {
     expect(screen.queryByLabelText(/token/i)).toBeNull();
   });
 
+  // spec: dashboard/Pick a project
   it('offers every organization, then the chosen organization\'s projects', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (url === '/api/config/sentry') return jsonResponse({ configured: true, source: 'ui', token_type: 'personal' });
       if (url === '/api/ingest/sentry/organizations') return jsonResponse({ count: 2, organizations: [
-        { slug: 'knights-health', name: 'Knights Health', region: 'https://de.sentry.io/api/0' },
-        { slug: 'ngoma-yk', name: 'Ngoma', region: 'https://us.sentry.io/api/0' },
+        { slug: 'acme-shop', name: 'Acme Shop', region: 'https://de.sentry.io/api/0' },
+        { slug: 'acme-labs', name: 'Acme Labs', region: 'https://us.sentry.io/api/0' },
       ] });
-      if (url === '/api/ingest/sentry/projects?org=knights-health') return jsonResponse({ org: 'knights-health', count: 2,
+      if (url === '/api/ingest/sentry/projects?org=acme-shop') return jsonResponse({ org: 'acme-shop', count: 2,
         projects: [{ slug: 'dotnet', name: 'dotnet' }, { slug: 'flutter', name: 'flutter' }] });
       return jsonResponse({ detail: 'unexpected' }, 404);
     }));
     const { container } = render(<SentryView onAnalyze={vi.fn(async () => undefined)} isLoading={false} />);
     await screen.findByText('2 organizations available. Click the field to pick one.');
     const orgOptions = [...container.querySelectorAll('#sentry-org-options option')].map(o => (o as HTMLOptionElement).value);
-    expect(orgOptions).toEqual(['knights-health', 'ngoma-yk']);
-    fireEvent.change(screen.getByLabelText('Organization'), { target: { value: 'knights-health' } });
-    await screen.findByText('2 projects in knights-health.');
+    expect(orgOptions).toEqual(['acme-shop', 'acme-labs']);
+    fireEvent.change(screen.getByLabelText('Organization'), { target: { value: 'acme-shop' } });
+    await screen.findByText('2 projects in acme-shop.');
     const projectOptions = [...container.querySelectorAll('#sentry-project-options option')].map(o => (o as HTMLOptionElement).value);
     expect(projectOptions).toEqual(['dotnet', 'flutter']);
   });
@@ -276,6 +283,7 @@ describe('FailureNetworkGraph', () => {
     expect(pos[0].r).toBeGreaterThan(pos[2].r);
   });
 
+  // spec: dashboard/Select a category
   it('shows the cascades of a clicked category, and the Dashboard renders the card', () => {
     vi.stubGlobal('ResizeObserver', NoopResizeObserver);
     render(<FailureNetworkGraph graphReport={network} palette={['#3b82f6', '#10b981']} />);
@@ -336,7 +344,7 @@ describe('TopIssues and warnings', () => {
     })} />);
     const notes = screen.getAllByRole('note').map(n => n.textContent);
     expect(notes.length).toBe(3);
-    expect(notes[0]).toContain("hit Sentry's event cap");
+    expect(notes[0]).toContain("Sentry's event cap was hit");
     expect(notes[1]).toContain('One issue is 60% of all events.');
     expect(notes[2]).toContain('12 event(s) ignored by the taxonomy');
     expect(notes[2]).toContain('12 × miner.invalid');

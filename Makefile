@@ -25,7 +25,7 @@ LOCAL_API := $(DOCKERHUB_USERNAME)/reliability-modeler-api:$(VERSION)
 LOCAL_UI  := $(DOCKERHUB_USERNAME)/reliability-modeler-ui:$(VERSION)
 
 .PHONY: help version build build-api build-ui test test-python test-ui smoke \
-        push _require-version _confirm-push _buildx up down logs backup restore clean
+        push hub-docs _require-version _confirm-push _buildx up down logs backup restore clean
 
 help: ## Show this help
 	@echo ""
@@ -48,10 +48,10 @@ _require-version:
 build: build-api build-ui ## Build both images locally (current arch), tagged :VERSION
 
 build-api: _require-version
-	docker build -f web/api/Dockerfile -t $(LOCAL_API) .
+	docker build --label org.opencontainers.image.version=$(VERSION) -f web/api/Dockerfile -t $(LOCAL_API) .
 
 build-ui: _require-version
-	docker build -f web/ui/Dockerfile -t $(LOCAL_UI) ./web/ui
+	docker build --label org.opencontainers.image.version=$(VERSION) -f web/ui/Dockerfile -t $(LOCAL_UI) ./web/ui
 
 # ── Test ─────────────────────────────────────────────────────────────────────
 test: test-python test-ui ## Run Python unit tests (with coverage) and UI tests
@@ -69,14 +69,21 @@ smoke: _require-version ## Run scripts/smoke-test.sh against locally built :VERS
 # ── Release (multi-arch push to Docker Hub) ──────────────────────────────────
 push: _require-version _confirm-push _buildx ## Build multi-arch and push :VERSION and :latest (both images)
 	docker buildx build --builder $(BUILDER) --platform $(PLATFORMS) \
+	    --label org.opencontainers.image.version=$(VERSION) \
 	    -f web/api/Dockerfile \
 	    -t $(PREFIX)-api:$(VERSION) -t $(PREFIX)-api:latest \
 	    --push .
 	docker buildx build --builder $(BUILDER) --platform $(PLATFORMS) \
+	    --label org.opencontainers.image.version=$(VERSION) \
 	    -f web/ui/Dockerfile \
 	    -t $(PREFIX)-ui:$(VERSION) -t $(PREFIX)-ui:latest \
 	    --push ./web/ui
+	@# multi-arch cache is kept in a Docker volume and otherwise grows by ~3 GB per release
+	docker buildx prune --builder $(BUILDER) --max-used-space 4gb -f >/dev/null
 	@echo "Pushed $(PREFIX)-{api,ui}:{$(VERSION),latest} for $(PLATFORMS)"
+
+hub-docs: ## Publish docs/dockerhub.md to both Docker Hub pages (asks for an access token)
+	@DOCKERHUB_USERNAME=$(DOCKERHUB_USERNAME) $(PYTHON) scripts/dockerhub_docs.py
 
 _confirm-push:
 	@echo ""

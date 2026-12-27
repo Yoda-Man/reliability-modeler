@@ -207,9 +207,11 @@ def build_failure_graphs(
     G_cascade = nx.DiGraph()
     cascade_counter: Counter = Counter()
     cascade_latency_sum: Dict[Tuple[str, str], float] = defaultdict(float)
+    cascade_triggers: Counter = Counter()  # events of src followed by at least one dst
 
     for i in range(len(events) - 1):
         ti, cats_i, _ = events[i]
+        followed: Set[Tuple[str, str]] = set()
         for j in range(i + 1, min(i + 20, len(events))):  # look ahead up to 20 events
             tj, cats_j, _ = events[j]
             gap = tj - ti
@@ -222,12 +224,13 @@ def build_failure_graphs(
                     if src != dst:
                         cascade_counter[(src, dst)] += 1
                         cascade_latency_sum[(src, dst)] += gap
+                        followed.add((src, dst))
+        cascade_triggers.update(followed)
 
-    total_cascades = sum(cascade_counter.values()) or 1
     for (src, dst), count in cascade_counter.items():
         if count >= 2:  # need at least 2 occurrences to be considered a pattern
             avg_lat = cascade_latency_sum[(src, dst)] / count
-            confidence = count / total_cascades
+            confidence = cascade_triggers[(src, dst)] / cat_freq[src]  # how often src is followed by dst
             G_cascade.add_edge(src, dst, weight=count, avg_latency=round(float(avg_lat), 2),
                                confidence=round(confidence, 4))
 
@@ -259,7 +262,11 @@ def _compute_graph_analytics(
         pagerank = {c: 1.0 / max(1, len(all_categories)) for c in all_categories}
 
     try:
-        betweenness = nx.betweenness_centrality(G_cooc, weight='weight', normalized=True)
+        # networkx reads edge weights as distances, so a strong link must be a short one.
+        distances = nx.Graph()
+        distances.add_nodes_from(G_cooc)
+        distances.add_edges_from((u, v, {"distance": 1.0 / d["weight"]}) for u, v, d in G_cooc.edges(data=True))
+        betweenness = nx.betweenness_centrality(distances, weight='distance', normalized=True)
     except Exception:
         logger.warning("Betweenness centrality failed on %d-node co-occurrence graph; using zeros",
                        G_cooc.number_of_nodes(), exc_info=True)
@@ -268,6 +275,9 @@ def _compute_graph_analytics(
     pr_threshold = np.percentile(list(pagerank.values()), 80) if pagerank else 0
     bw_threshold = np.percentile(list(betweenness.values()), 80) if betweenness else 0
 
+    # Being in the top 20% is not enough: with equal scores that is everyone. A keystone must
+    # also score above average, and a bridge must sit on at least one path between others.
+    pr_average = 1.0 / max(1, len(all_categories))
     centrality = []
     for cat in all_categories:
         deg = G_cooc.degree(cat, weight='weight') if cat in G_cooc else 0
@@ -277,8 +287,8 @@ def _compute_graph_analytics(
             betweenness=round(betweenness.get(cat, 0), 6),
             degree=int(deg),
             neighbors=G_cooc.degree(cat) if cat in G_cooc else 0,
-            is_keystone=bool(pagerank.get(cat, 0) >= pr_threshold),
-            is_bridge=bool(betweenness.get(cat, 0) >= bw_threshold),
+            is_keystone=bool(pagerank.get(cat, 0) >= pr_threshold and pagerank.get(cat, 0) > pr_average * 1.001),
+            is_bridge=bool(betweenness.get(cat, 0) >= bw_threshold and betweenness.get(cat, 0) > 0),
         ))
     centrality.sort(key=lambda x: x.pagerank, reverse=True)
 
@@ -336,8 +346,10 @@ def _compute_graph_analytics(
     )
 
     # ── Graph JSON for Visualization ──────────────────────────────────────
+    flags = {c.node: c for c in centrality}
     graph_json = {
         "nodes": [{"id": c, "pagerank": pagerank.get(c, 0),
+                    "is_keystone": flags[c].is_keystone, "is_bridge": flags[c].is_bridge,
                     "degree": int(G_cooc.degree(c, weight='weight')),
                     "community": next((cm.cluster_id for cm in communities if c in cm.members), -1)}
                   for c in all_categories],

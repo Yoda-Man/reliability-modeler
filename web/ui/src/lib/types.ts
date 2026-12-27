@@ -9,7 +9,7 @@ export interface GraphReport {
     num_communities: number;
     graph_density: number;
     graph_json?: {
-        nodes: Array<{ id: string; pagerank: number; degree: number; community: number }>;
+        nodes: Array<{ id: string; pagerank: number; degree: number; community: number; is_keystone?: boolean; is_bridge?: boolean }>;
         edges: Array<{ source: string; target: string; weight: number; jaccard: number }>;
         cascade_edges: Array<{ source: string; target: string; weight: number; confidence: number; avg_latency: number }>;
     };
@@ -19,7 +19,8 @@ export interface ModelResult {
     id: string;
     name: string;
     aic: number;
-    total_expected_failures: number | null;
+    total_expected_failures: number | null; // null for Musa-Okumoto: it predicts no finite total
+    expected_failures?: number; // in the next `future_hours`
     parameters: Record<string, number>;
 }
 
@@ -72,7 +73,7 @@ export interface TopIssue {
 }
 
 export interface AnalysisWarning {
-    code: 'coarse_taxonomy' | 'dominant_issue' | 'burst' | 'noise_ignored' | 'truncated';
+    code: 'coarse_taxonomy' | 'dominant_issue' | 'burst' | 'noise_ignored' | 'truncated' | 'projects_skipped';
     message: string;
 }
 

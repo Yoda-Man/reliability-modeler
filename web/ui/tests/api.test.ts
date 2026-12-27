@@ -50,6 +50,7 @@ describe('classifyHealth', () => {
     })).toMatchObject({ state: 'error', detail: 'output not writable' });
     expect(classifyHealth(401, { detail: 'x' } as never)).toMatchObject({ state: 'error', detail: 'HTTP 401' });
   });
+  // spec: dashboard/API unreachable
   it('treats proxy failures and network errors as unreachable', () => {
     expect(classifyHealth(502, null).state).toBe('unreachable');
     expect(classifyHealth(504, null).state).toBe('unreachable');
