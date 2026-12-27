@@ -15,6 +15,7 @@ def _use(handler):
                                  transport=httpx.MockTransport(handler))
 
 
+# spec: agent-tools/Run an analysis
 def test_run_analysis_strips_heavy_fields_and_sends_payload():
     seen = {}
 
@@ -30,12 +31,14 @@ def test_run_analysis_strips_heavy_fields_and_sends_payload():
     assert out == {"id": "AN-1", "graph_report": {"num_communities": 2}}
 
 
+# spec: agent-tools/Request refused
 def test_api_error_detail_reaches_agent():
     _use(lambda req: httpx.Response(503, json={"detail": "SENTRY_AUTH_TOKEN not configured"}))
     with pytest.raises(ToolError, match="HTTP 503: SENTRY_AUTH_TOKEN not configured"):
         server.list_sentry_projects("acme")
 
 
+# spec: agent-tools/System not running
 def test_unreachable_server_is_a_tool_error():
     def handler(req):
         raise httpx.ConnectError("refused", request=req)
@@ -61,6 +64,7 @@ def test_basic_auth_from_dotenv_for_local_stack(tmp_path, monkeypatch):
     assert c.auth is not None
 
 
+# spec: agent-tools/Another address configured
 def test_dotenv_ui_login_never_sent_to_rm_url(tmp_path, monkeypatch):
     _dotenv_file(tmp_path, monkeypatch, "UI_USERNAME=admin\nUI_PASSWORD=s3cret\n")
     assert server.make_client().auth is None
@@ -122,6 +126,7 @@ def test_latest_with_no_analyses_is_a_clear_error():
         server.get_failure_context("Database")
 
 
+# spec: agent-tools/Newest analysis by default
 def test_brief_issues_and_issue_context_use_the_right_endpoints():
     seen = []
 

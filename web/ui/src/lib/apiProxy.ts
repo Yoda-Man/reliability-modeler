@@ -16,10 +16,27 @@ export const FORWARDED_RESPONSE_HEADERS: readonly string[] = [
     'retry-after',
 ];
 
-const REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
+const REQUEST_ID_RE = /^[A-Za-z0-9-]{1,64}$/; // same rule as the API, so both log the same id
 
 export function isAllowedMethod(method: string): boolean {
     return ALLOWED_METHODS.includes(method.toUpperCase());
+}
+
+/**
+ * True when a browser sent this request from another website. Basic-auth
+ * credentials are attached automatically, so without this check any page the
+ * user visits could, for example, submit a form that prunes the history.
+ */
+export function isCrossSiteRequest(headers: Headers): boolean {
+    const site = headers.get('sec-fetch-site');
+    if (site) return site !== 'same-origin' && site !== 'none';
+    const origin = headers.get('origin'); // older browsers; absent for non-browser clients
+    if (!origin) return false;
+    try {
+        return new URL(origin).host !== headers.get('host');
+    } catch {
+        return true; // "null" origin
+    }
 }
 
 /** Accept a client-supplied request id only when it is short and safe to log/echo. */

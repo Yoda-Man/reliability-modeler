@@ -148,13 +148,14 @@ export default function ConfigView() {
                     </div>
                     <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800 backdrop-blur-xl">
                         <p className="text-sm text-slate-400 mb-6 font-medium">
-                            Define keyword mappings for automatic failure classification. (Format: <span className="text-blue-400">Category [keyword1, keyword2]</span>)
+                            Define keyword mappings for automatic failure classification. (Format: <span className="text-blue-400">Category [keyword1, keyword2]</span>. Keywords of up to 3 characters match whole words, and 4-5 characters the start of a word.)
                         </p>
                         <p className="text-xs text-slate-500 -mt-4 mb-6">
                             To drop noise, add an Ignore line, e.g. <code className="text-blue-400">Ignore [miner.invalid, origin http://5.]</code>: events
                             matching an Ignore line are left out of models, graphs and rankings and counted as noise.
                         </p>
                         <textarea
+                            aria-label="Fault taxonomy rules"
                             value={settings.taxonomy_content}
                             onChange={(e) => setSettings({ ...settings, taxonomy_content: e.target.value })}
                             className="w-full h-64 bg-slate-950 rounded-xl p-6 border border-slate-800 font-mono text-xs text-blue-400 focus:outline-none focus:border-blue-500 transition-colors resize-none custom-scrollbar"
@@ -166,6 +167,9 @@ export default function ConfigView() {
 
                 <div className="grid grid-cols-1 md:grid-cols-1 gap-6">
                     <button
+                        role="switch"
+                        aria-checked={settings.multi_label}
+                        aria-label="Multi-label tagging"
                         onClick={toggleMultiLabel}
                         className={`p-6 rounded-2xl border transition-all text-left flex flex-col items-start ${settings.multi_label
                                 ? "bg-blue-600/10 border-blue-500/50"
@@ -196,11 +200,12 @@ export default function ConfigView() {
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6 p-6 rounded-2xl bg-blue-600/5 border border-blue-500/10 shadow-inner">
                         <div className="space-y-2">
-                            <label className="text-xs font-bold text-slate-500 uppercase tracking-widest flex items-center">
+                            <label htmlFor="solver" className="text-xs font-bold text-slate-500 uppercase tracking-widest flex items-center">
                                 <Target className="w-3 h-3 mr-2" />
                                 Optimization Algorithm
                             </label>
                             <select
+                                id="solver"
                                 value={settings.optimization_method}
                                 onChange={(e) => setSettings({ ...settings, optimization_method: e.target.value })}
                                 className="w-full bg-slate-900 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-300 focus:outline-none focus:border-blue-500 transition-colors"
@@ -210,15 +215,16 @@ export default function ConfigView() {
                                 <option value="SLSQP">SLSQP</option>
                                 <option value="Nelder-Mead">Nelder-Mead</option>
                             </select>
-                            <p className="text-[10px] text-slate-500">Determines the strategy for finding maximum likelihood estimates.</p>
+                            <p className="text-[10px] text-slate-500">Used for the Musa-Okumoto model. Goel-Okumoto has its own exact solver.</p>
                         </div>
 
                         <div className="space-y-2">
-                            <label className="text-xs font-bold text-slate-500 uppercase tracking-widest flex items-center">
+                            <label htmlFor="tolerance" className="text-xs font-bold text-slate-500 uppercase tracking-widest flex items-center">
                                 <FlaskConical className="w-3 h-3 mr-2" />
                                 Fitting Tolerance
                             </label>
                             <input
+                                id="tolerance"
                                 type="number"
                                 step="1e-12"
                                 value={settings.tolerance}
@@ -228,7 +234,7 @@ export default function ConfigView() {
                                 }}
                                 className="w-full bg-slate-900 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-300 focus:outline-none focus:border-blue-500 transition-colors"
                             />
-                            <p className="text-[10px] text-slate-500">The precision threshold for convergence (Default: 1e-6).</p>
+                            <p className="text-[10px] text-slate-500">Precision of the Musa-Okumoto fit (default 1e-6).</p>
                         </div>
                     </div>
                 </section>

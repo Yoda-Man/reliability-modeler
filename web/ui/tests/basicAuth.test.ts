@@ -43,6 +43,7 @@ describe('checkBasicAuth', () => {
   it('allows correct credentials', () => {
     expect(checkBasicAuth(`Basic ${b64('admin:s3cret')}`, cfg)).toEqual({ ok: true });
   });
+  // spec: access-control/Wrong password
   it('returns 401 with WWW-Authenticate for wrong or missing credentials', () => {
     for (const header of [null, `Basic ${b64('admin:nope')}`, `Basic ${b64('root:s3cret')}`]) {
       const d = checkBasicAuth(header, cfg);
@@ -53,6 +54,7 @@ describe('checkBasicAuth', () => {
       }
     }
   });
+  // spec: access-control/No password configured
   it('returns 503 when UI_PASSWORD is not configured', () => {
     const d = checkBasicAuth(`Basic ${b64('admin:')}`, { ...cfg, password: '' });
     expect(d).toMatchObject({ ok: false, status: 503, detail: 'UI_PASSWORD not configured' });
@@ -63,6 +65,7 @@ describe('checkBasicAuth', () => {
 });
 
 describe('isAuthExempt', () => {
+  // spec: access-control/Public route
   it('exempts only /healthz', () => {
     expect(isAuthExempt('/healthz')).toBe(true);
     expect(isAuthExempt('/healthz/x')).toBe(false);

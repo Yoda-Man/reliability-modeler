@@ -4,20 +4,16 @@
 # Build context: repository root
 #   docker build -f web/api/Dockerfile -t reliability-modeler-api .
 #
-# The base image is pinned by digest (python:3.13-slim multi-arch index).
-# To refresh: docker buildx imagetools inspect python:3.13-slim
-ARG PYTHON_IMAGE=python:3.13-slim@sha256:70729b46c69b4f1e97c4822c1af3df53a1476cf5ddc6c087c0c10bc3a5678c2f
+# The base image is pinned by digest (python:3.15-slim multi-arch index).
+# To refresh: docker buildx imagetools inspect python:3.15-slim
+ARG PYTHON_IMAGE=python:3.15-slim@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f
 
-# ── Builder: compile/install dependencies into a self-contained venv ─────────
+# ── Builder: install dependencies into a self-contained venv ─────────────────
 FROM ${PYTHON_IMAGE} AS builder
 
 ENV PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PYTHONDONTWRITEBYTECODE=1
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential \
-    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
 
@@ -29,10 +25,18 @@ RUN python -m venv /opt/venv \
     && /opt/venv/bin/pip install --upgrade pip \
     && if [ -f requirements.lock ]; then REQ=requirements.lock; else REQ=requirements.txt; fi \
     && echo "Installing API dependencies from ${REQ}" \
-    && /opt/venv/bin/pip install -r "${REQ}"
+    && /opt/venv/bin/pip install --only-binary :all: -r "${REQ}"
 
-# ── Runtime: no compilers, non-root ──────────────────────────────────────────
+# ── Runtime: non-root ──────────────────────────────────────────
 FROM ${PYTHON_IMAGE} AS runtime
+
+LABEL org.opencontainers.image.title="Reliability Modeler API" \
+      org.opencontainers.image.description="Analysis engine and API: reliability growth models from your Sentry errors" \
+      org.opencontainers.image.authors="Marwa Trust Mutemasango" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.url="https://github.com/Yoda-Man/reliability-modeler" \
+      org.opencontainers.image.source="https://github.com/Yoda-Man/reliability-modeler" \
+      org.opencontainers.image.documentation="https://github.com/Yoda-Man/reliability-modeler#readme"
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

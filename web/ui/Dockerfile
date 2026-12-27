@@ -1,6 +1,6 @@
 # node:22-alpine pinned by multi-arch index digest (refresh with:
 #   docker buildx imagetools inspect node:22-alpine)
-FROM node:22-alpine@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402 AS base
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS base
 
 # ── Dependencies ────────────────────────────────────────────────────────────
 FROM base AS deps
@@ -20,6 +20,14 @@ RUN npm run build
 # ── Runtime ─────────────────────────────────────────────────────────────────
 FROM base AS runner
 WORKDIR /app
+
+LABEL org.opencontainers.image.title="Reliability Modeler UI" \
+      org.opencontainers.image.description="Web dashboard: Sentry errors to reliability forecasts and top bugs to fix" \
+      org.opencontainers.image.authors="Marwa Trust Mutemasango" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.url="https://github.com/Yoda-Man/reliability-modeler" \
+      org.opencontainers.image.source="https://github.com/Yoda-Man/reliability-modeler" \
+      org.opencontainers.image.documentation="https://github.com/Yoda-Man/reliability-modeler#readme"
 
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \

@@ -1,6 +1,6 @@
 # Reliability Modeler: User Manual
 
-Version 2.15.0
+Version 2.17.0
 
 ## 1. Introduction
 
@@ -37,9 +37,9 @@ The badge in the sidebar checks the server's health automatically.
 
 | Badge | Meaning | What to do |
 |-------|---------|------------|
-| Green | Everything is working | Nothing |
-| Amber (degraded) | The application works, but no Sentry token is connected, so new analyses will fail | Connect a token on the Sentry page, or contact your administrator |
-| Red (unavailable / error) | The server cannot be reached, or its storage is not usable | Wait a minute and reload; if it persists, contact your administrator |
+| Green, "Operational" | Everything is working | Nothing |
+| Amber, "Degraded" | The application works, but no Sentry token is connected, so new analyses will fail | Connect a token on the Sentry page, or contact your administrator |
+| Red, "Error" or "API unreachable" | The server cannot be reached, or its storage is not usable | Wait a minute and reload; if it persists, contact your administrator |
 
 ## 5. Navigating the interface
 
@@ -48,41 +48,42 @@ The entry point. Connect a Sentry token once, pick an organisation and project f
 
 ### 5.2 Dashboard
 The primary view for analysis results.
-- **KPI Grid**: Total Failures, MTBF, Predicted Residuals, Best Fit Model, Failure Rate.
-- **Growth Projection**: observed failures vs. model predictions.
+- **Key figures**: Total Failures, MTBF, Expected Failures, Best Model, Failure Rate. *N/A* means the figure cannot be computed, for example MTBF from a single failure.
+- **Reliability Growth Projection**: observed failures vs. model predictions.
 - **Failure Categories**: breakdown of failures by taxonomy.
 - **MTBF Trend**: how reliability changes over the observation window.
-- **Risk Landscape**: categories plotted by failure count x graph centrality.
-- **Failure Heatmap**: failure density by day of week and hour of day.
-- **Fault Network Intelligence**: keystone categories and failure cascades.
+- **Risk Landscape**: categories plotted by failure count and by how central they are in the failure network. Bigger dots combine both.
+- **Failure Heatmap**: failures by day of week and hour of day, in your browser's time zone.
+- **Fault Network Intelligence**: keystone categories and the most common cascade.
+- **Charts marked "most recent 100 of ... events"** use the newest 100 events; the key figures and models use all of them.
 - **Top Issues**: the Sentry issues behind the failures, ranked by event count. Each row is one bug: its share of all failures, where it happens (culprit or file), when it was last seen, a **burst** badge when most of its events came within 24 hours, and a link to it in Sentry. Fix from the top.
 - **Warnings** (amber notes): when most failures fall in catch-all categories (refine the taxonomy), when one issue dominates (the forecast mostly reflects that bug), when an issue bursts, and how many events Ignore rules left out.
-- **Failure Network**: an interactive graph of all categories. Bigger circles carry more failure traffic (PageRank); colours group categories that fail together; a solid ring marks a keystone and a dashed ring a bridge. Grey lines show how often two categories occur together; amber arrows show cascades (one failure type followed by another). Hover or tab to a category to highlight its links, click it to list what it triggers and what triggers it, and use the checkboxes to hide either edge type.
+- **Failure Network**: an interactive graph of all categories. Bigger circles carry more failure traffic (PageRank); colours group categories that fail together; a solid ring marks a keystone and a dashed ring a bridge. Grey lines show how often two categories occur together; amber arrows show cascades (one failure type followed by another). Hover or tab to a category to highlight its links, click it to list what follows it and what it follows, and use the checkboxes to hide either edge type.
 - **Project Breakdown**: which Sentry project contributes the most failures (when analysing "all projects").
 
 ### 5.3 Trends
-Cross-run comparison: is MTBF improving or degrading across analysis sessions?
+Cross-run comparison: is MTBF improving, stable or degrading between the first and last run of the same source? Runs made before version 2.16 measured time differently and are shown, but not compared with newer ones.
 
 ### 5.4 Logs Archive
 A record of past analysis sessions, searchable and paginated. Each entry has an ID such as `AN-20261010-142233-a1b2c3` (date, UTC time and a short unique suffix). Older entries have IDs without the suffix; both work. Analyses older than the retention period (90 days by default) are removed automatically.
 
 ### 5.5 Configurations
-- **Fault Taxonomy**: map keywords to categories (e.g. `Memory [leak, oom, heap]`). A line named `Ignore` (e.g. `Ignore [miner.invalid, origin http://5.]`) marks noise such as bot probes: matching events are left out of models, graphs and rankings and reported as ignored.
+- **Fault Taxonomy**: map keywords to categories (e.g. `Memory [leak, oom, heap]`). Keywords of up to 3 characters match whole words only, and 4-5 characters the start of a word. A line named `Ignore` (e.g. `Ignore [miner.invalid, origin http://5.]`) marks noise such as bot probes: matching events are left out of models, graphs and rankings and reported as ignored. A line without a name or keywords is refused, and the message gives its number.
 - **Multi-Label Tagging**: allow a failure to belong to multiple categories.
-- **Advanced Engine Settings**: optimisation algorithm and fitting tolerance.
+- **Advanced Engine Settings**: optimisation algorithm and fitting tolerance, used for the Musa-Okumoto model.
 
 Click **Save Changes** to apply. Saved settings persist across server restarts and upgrades.
 
 ### 5.6 Methodology
-A guide to the underlying maths: GO vs. MO, AIC for model selection, and how to read intensity and residuals.
+A guide to the underlying maths: GO vs. MO, AIC for model selection, and how to read intensity and expected failures.
 
 ## 6. Interpreting results
 
 - **MTBF (higher is better)**: average hours between failures.
-- **Predicted Residuals**: estimated undiscovered faults remaining.
+- **Expected Failures**: how many failures the best model expects in the forecast period if nothing changes.
 - **AIC (lower is better)**: which model fits your data best; the "Best" badge marks the winner.
-- **Keystone categories**: fixing these has the greatest ripple effect across your system.
-- **Cascades**: patterns like `Auth -> Database -> Memory` that show which failures trigger others.
+- **Keystone categories**: the categories that fail together with the most others, so good places to look first.
+- **Cascades**: patterns like `Auth → Database → Memory`, where one kind of failure is regularly followed by another within two hours. This shows order, not proof of cause.
 
 ## 7. Error messages
 
@@ -90,14 +91,15 @@ When something fails, the affected panel shows a red error box with the message 
 
 | Message (or status) | Meaning | What to do |
 |---------------------|---------|------------|
-| "No failure events found" | Sentry returned no events for that org/project/window | Check the slugs (case-sensitive) or widen the window |
-| "Failed to pull data from Sentry" / HTTP 502 | Sentry rejected or failed the request (token, permissions, slug, outage) | Retry later; if it persists, contact your administrator |
-| "Model failed to converge" | Too few events (fewer than 3) | Use a busier project or a wider window |
+| "No failure events found" | Sentry returned no events for that org/project/window | Widen the window or choose another project |
+| "No Sentry token" (HTTP 503) | No token is connected | Connect one on the Sentry page |
+| HTTP 502 with a Sentry message | Sentry rejected or failed the request (token, permissions, slug, outage) | Follow the message; if it persists, contact your administrator |
+| "No model could be fitted to this data" | Too few events, or failures are not clearly decreasing | Nothing is broken: judge by MTBF, Top Issues and Trends |
 | HTTP 401 | The server rejected the request's credentials | Reload the page and sign in again; if it persists, contact your administrator |
 | HTTP 413 "Request body too large" | Submitted data (usually a very large taxonomy) is too big | Shorten the taxonomy |
 | HTTP 429 "Too many requests" | You sent many requests in a short time | Wait a minute and try again |
 | HTTP 504 / "timed out" | The analysis took too long | Use a shorter window or a single project |
-| HTTP 503 | The server is not ready (storage problem or not configured) | Contact your administrator |
+| Other HTTP 503 | The server is not ready (storage problem or not configured) | Contact your administrator |
 
 When reporting a problem, include the time and, if you can, the **X-Request-ID** shown in your browser's developer tools (Network tab). It lets the administrator find the exact request in the logs.
 

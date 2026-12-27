@@ -1,20 +1,22 @@
 schema: spec-driven
 
-# Project context (optional)
-# This is shown to AI when creating artifacts.
-# Add your tech stack, conventions, style guides, domain knowledge, etc.
-# Example:
-#   context: |
-#     Tech stack: TypeScript, React, Node.js
-#     We use conventional commits
-#     Domain: e-commerce platform
+context: |
+  Reliability Modeler turns Sentry errors into reliability forecasts and a ranked list of bugs to fix.
+  Engine and API: Python 3.15, FastAPI, scipy, networkx (modeler/, web/api/).
+  UI: Next.js 16, React 19, Tailwind (web/ui/). Its server is the only published port and proxies to the API.
+  AI agents: MCP server over stdio (mcp_server/), a thin client of the running stack.
+  Storage: JSON files in two Docker volumes (output_data, config_data). No database.
+  Load: a team of 1-10 people on one Docker host with one API worker.
+  Users read the figures and make release decisions, so a wrong number is worse than no number.
+  Releases go to Docker Hub (make push). Changes are not committed or pushed to GitHub by an assistant.
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always include a "Non-goals" section
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+rules:
+  proposal:
+    - Show evidence for each problem (a failing example with numbers), not only a description.
+  specs:
+    - State behaviour a user, agent or operator can observe. No function names or libraries.
+    - Give every scenario a unique name within its capability; tests refer to it by that name.
+  tasks:
+    - >-
+      Every new or changed scenario needs a test tagged "spec: <capability>/<scenario name>".
+      tests/unit/test_spec_coverage.py fails when a scenario has no test or a tag has no scenario.

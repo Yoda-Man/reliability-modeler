@@ -4,7 +4,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import LogsView from '@/components/LogsView';
 import ConfigView from '@/components/ConfigView';
 import AgentsView from '@/components/AgentsView';
-import Dashboard from '@/components/Dashboard';
+import Dashboard, { computeMTBFOverTime, riskLandscape } from '@/components/Dashboard';
+import PrivacyPolicy from '@/components/PrivacyPolicy';
 import SentryView from '@/components/SentryView';
 import TrendsView from '@/components/TrendsView';
 import FailureNetworkGraph, { layoutNetwork } from '@/components/FailureNetworkGraph';
@@ -28,6 +29,7 @@ class NoopResizeObserver {
 }
 
 describe('LogsView', () => {
+  // spec: dashboard/Request fails
   it('shows an error state with status and detail on a non-OK response', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ detail: 'Failed to reach the API' }, 502)));
     render(<LogsView />);
@@ -102,7 +104,7 @@ function results(overrides: Partial<AnalysisResults> = {}): AnalysisResults {
   return {
     id: 'AN-20260101-000000-abcdef',
     summary: { total_failures: 500, duration_hours: 100, start_time: '2026-01-01T00:00:00Z' },
-    models: [{ id: 'go', name: 'Goel-Okumoto', aic: 10, total_expected_failures: 520, parameters: {} }],
+    models: [{ id: 'go', name: 'Goel-Okumoto', aic: 10, total_expected_failures: 520, expected_failures: 17.4, parameters: {} }],
     plots: {},
     categorized_failures: failures(100),
     categorized_total: 500,
@@ -113,6 +115,7 @@ function results(overrides: Partial<AnalysisResults> = {}): AnalysisResults {
 }
 
 describe('Dashboard', () => {
+  // spec: dashboard/No model on the dashboard
   it('renders without crashing when no model could be fitted', () => {
     vi.stubGlobal('ResizeObserver', NoopResizeObserver);
     render(<Dashboard data={results({ models: [] })} />);
@@ -121,6 +124,8 @@ describe('Dashboard', () => {
     expect(screen.getByText('500')).toBeTruthy();
   });
 
+  // spec: dashboard/Charts show a sample
+  // spec: dashboard/Expected failures are shown
   it('lists recent events newest first, captions truncated samples and shows the run horizon', () => {
     vi.stubGlobal('ResizeObserver', NoopResizeObserver);
     render(<Dashboard data={results({ truncated: true })} />);
@@ -129,8 +134,10 @@ describe('Dashboard', () => {
     expect(events[0]).toBe('event-99');
     expect(events[49]).toBe('event-50');
     expect(screen.getAllByText('(most recent 100 of 500 events)').length).toBeGreaterThan(0);
-    expect(screen.getByRole('note').textContent).toContain("hit Sentry's event cap");
+    expect(screen.getByRole('note').textContent).toContain("Sentry's event cap was hit");
     expect(screen.getByText(/Projected 1500h into the future/)).toBeTruthy();
+    expect(screen.getByText('17')).toBeTruthy();
+    expect(screen.getByText('In the next 1500h')).toBeTruthy();
     expect(screen.queryByRole('slider')).toBeNull();
   });
 });
@@ -189,23 +196,24 @@ describe('Sentry connection and pickers', () => {
     expect(screen.queryByLabelText(/token/i)).toBeNull();
   });
 
+  // spec: dashboard/Pick a project
   it('offers every organization, then the chosen organization\'s projects', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (url === '/api/config/sentry') return jsonResponse({ configured: true, source: 'ui', token_type: 'personal' });
       if (url === '/api/ingest/sentry/organizations') return jsonResponse({ count: 2, organizations: [
-        { slug: 'knights-health', name: 'Knights Health', region: 'https://de.sentry.io/api/0' },
-        { slug: 'ngoma-yk', name: 'Ngoma', region: 'https://us.sentry.io/api/0' },
+        { slug: 'acme-shop', name: 'Acme Shop', region: 'https://de.sentry.io/api/0' },
+        { slug: 'acme-labs', name: 'Acme Labs', region: 'https://us.sentry.io/api/0' },
       ] });
-      if (url === '/api/ingest/sentry/projects?org=knights-health') return jsonResponse({ org: 'knights-health', count: 2,
+      if (url === '/api/ingest/sentry/projects?org=acme-shop') return jsonResponse({ org: 'acme-shop', count: 2,
         projects: [{ slug: 'dotnet', name: 'dotnet' }, { slug: 'flutter', name: 'flutter' }] });
       return jsonResponse({ detail: 'unexpected' }, 404);
     }));
     const { container } = render(<SentryView onAnalyze={vi.fn(async () => undefined)} isLoading={false} />);
     await screen.findByText('2 organizations available. Click the field to pick one.');
     const orgOptions = [...container.querySelectorAll('#sentry-org-options option')].map(o => (o as HTMLOptionElement).value);
-    expect(orgOptions).toEqual(['knights-health', 'ngoma-yk']);
-    fireEvent.change(screen.getByLabelText('Organization'), { target: { value: 'knights-health' } });
-    await screen.findByText('2 projects in knights-health.');
+    expect(orgOptions).toEqual(['acme-shop', 'acme-labs']);
+    fireEvent.change(screen.getByLabelText('Organization'), { target: { value: 'acme-shop' } });
+    await screen.findByText('2 projects in acme-shop.');
     const projectOptions = [...container.querySelectorAll('#sentry-project-options option')].map(o => (o as HTMLOptionElement).value);
     expect(projectOptions).toEqual(['dotnet', 'flutter']);
   });
@@ -276,6 +284,7 @@ describe('FailureNetworkGraph', () => {
     expect(pos[0].r).toBeGreaterThan(pos[2].r);
   });
 
+  // spec: dashboard/Select a category
   it('shows the cascades of a clicked category, and the Dashboard renders the card', () => {
     vi.stubGlobal('ResizeObserver', NoopResizeObserver);
     render(<FailureNetworkGraph graphReport={network} palette={['#3b82f6', '#10b981']} />);
@@ -336,7 +345,7 @@ describe('TopIssues and warnings', () => {
     })} />);
     const notes = screen.getAllByRole('note').map(n => n.textContent);
     expect(notes.length).toBe(3);
-    expect(notes[0]).toContain("hit Sentry's event cap");
+    expect(notes[0]).toContain("Sentry's event cap was hit");
     expect(notes[1]).toContain('One issue is 60% of all events.');
     expect(notes[2]).toContain('12 event(s) ignored by the taxonomy');
     expect(notes[2]).toContain('12 × miner.invalid');
@@ -349,5 +358,131 @@ describe('TopIssues and warnings', () => {
     expect(screen.getByText('Total Failures')).toBeTruthy();
     expect(screen.queryByText('Top Issues')).toBeNull();
     expect(screen.queryByRole('note')).toBeNull();
+  });
+});
+
+describe('Figures are never invented', () => {
+  const summary = (total_failures: number, duration_hours: number) =>
+    render(<Dashboard data={results({ summary: { total_failures, duration_hours, start_time: '2026-01-01T00:00:00Z' } })} />);
+
+  // spec: dashboard/Centrality unknown
+  it('leaves categories without a centrality out of the risk landscape', () => {
+    const rows = [...failures(3), ['2026-01-01T00:00:00Z', 4, 'Unplaced', 'x'] as CategorizedFailure];
+    expect(riskLandscape(rows, network).map(r => [r.name, r.failures, r.centrality])).toEqual([['Network', 3, 0.3]]);
+    expect(riskLandscape(rows, null)).toEqual([]);
+  });
+
+  // spec: dashboard/Short period
+  it('computes the rate for periods under one hour', () => {
+    vi.stubGlobal('ResizeObserver', NoopResizeObserver);
+    summary(10, 0.5);
+    expect(screen.getByText('20/h')).toBeTruthy();
+    expect(screen.getByText('0.05h')).toBeTruthy();
+  });
+
+  // spec: dashboard/Single failure
+  it('shows no time between failures for a single failure', () => {
+    vi.stubGlobal('ResizeObserver', NoopResizeObserver);
+    summary(1, 50);
+    expect(screen.getByText('MTBF').previousSibling?.textContent).toBe('N/A');
+  });
+
+  // spec: dashboard/Newest failures in the chart
+  it('ends the MTBF chart at the newest failures', () => {
+    const rows = failures(25); // one per hour, then a burst
+    for (let i = 20; i < 25; i++) rows[i][1] = 20 + (i - 20) / 10;
+    const points = computeMTBFOverTime(rows, 10);
+    expect(points[points.length - 1].hour).toBe(20.4);
+    expect(points.map(p => p.hour)).toEqual([...points.map(p => p.hour)].sort((a, b) => a - b));
+    expect(computeMTBFOverTime(failures(3), 10)).toEqual([]);
+  });
+
+  // spec: issue-insights/Rare issue
+  it('shows small shares as <1%', () => {
+    render(<TopIssues issues={[issue('1', 'Rare', 3, 0.003)]} />);
+    expect(screen.getByText('3 · <1%')).toBeTruthy();
+  });
+});
+
+describe('Trends and archive with unusual data', () => {
+  // spec: dashboard/No comparable runs
+  it('gives no verdict when runs were measured differently', async () => {
+    vi.stubGlobal('ResizeObserver', NoopResizeObserver);
+    const runs = ['r1', 'r2'].map(id => ({ id, date: id, file: 'sentry:o/p', total_failures: 5, duration_hours: 10, mtbf_hours: 2, failure_rate_per_hour: 0.5 }));
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ runs, trend: 'single_run', num_runs: 2,
+      groups: [{ file: 'sentry:o/p', runs, trend: 'single_run', num_runs: 2 }] })));
+    render(<TrendsView />);
+    expect(await screen.findByText(/cannot be compared/)).toBeTruthy();
+    expect(screen.queryByText(/Stable|%/)).toBeNull();
+    expect(screen.getAllByText('0.5/h').length).toBe(2);
+  });
+
+  const entry = (id: string) => ({ id, date: '2026-01-01 00:00', file: 'sentry://o/p', status: 'Completed', summary: { total_failures: 3, duration_hours: 5 } });
+
+  // spec: dashboard/Entry without details
+  it('lists damaged entries next to good ones', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ total: 2, logs: [entry('good'), { id: 'bad', date: '', file: null, status: '', summary: null }] })));
+    render(<LogsView />);
+    expect(await screen.findByText('bad')).toBeTruthy();
+    expect(screen.getAllByText('n/a').length).toBe(3);
+    fireEvent.change(screen.getByLabelText('Search this page'), { target: { value: 'good' } });
+    expect(screen.queryByText('bad')).toBeNull();
+    expect(screen.getByText('good')).toBeTruthy();
+  });
+
+  // spec: analysis-history/Page no longer exists
+  // spec: dashboard/Archive controls
+  it('falls back to the last page that still has runs', async () => {
+    let expired = false;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const offset = Number(new URL(url, 'http://x').searchParams.get('offset'));
+      if (expired && offset > 0) return jsonResponse({ total: 1, logs: [] });
+      return jsonResponse({ total: expired ? 1 : 120, logs: [entry(`run-at-${offset}`)] });
+    }));
+    render(<LogsView />);
+    await screen.findByText('run-at-0');
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    await screen.findByText('run-at-50');
+    expired = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByText('run-at-0')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Previous page' })).toBeNull(); // one page left
+  });
+});
+
+describe('Names, messages and in-app text', () => {
+  // spec: dashboard/Settings controls
+  it('names every settings control', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ content: 'A [b]', settings: { multi_label: false, optimization_method: 'L-BFGS-B', tolerance: 1e-6 } })));
+    render(<ConfigView />);
+    const toggle = await screen.findByRole('switch', { name: 'Multi-label tagging' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    for (const name of ['Fault taxonomy rules', 'Optimization Algorithm', 'Fitting Tolerance']) expect(screen.getByLabelText(name)).toBeTruthy();
+  });
+
+  // spec: dashboard/Listing works again
+  it('clears a listing error once a later listing succeeds', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/config/sentry') return jsonResponse({ configured: true, source: 'ui', token_type: 'personal' });
+      if (url.endsWith('/organizations')) return jsonResponse({ count: 2, organizations: ['bad-org', 'good-org'].map(slug => ({ slug, name: slug, region: '' })) });
+      if (url.endsWith('org=bad-org')) return jsonResponse({ detail: 'Sentry said no' }, 502);
+      return jsonResponse({ org: 'good-org', count: 1, projects: [{ slug: 'web', name: 'web' }] });
+    }));
+    render(<SentryView onAnalyze={vi.fn(async () => undefined)} isLoading={false} />);
+    await screen.findByText(/2 organizations available/);
+    fireEvent.change(screen.getByLabelText('Organization'), { target: { value: 'bad-org' } });
+    await screen.findByText(/Sentry said no/);
+    fireEvent.change(screen.getByLabelText('Organization'), { target: { value: 'good-org' } });
+    await screen.findByText('1 project in good-org.');
+    expect(screen.queryByText(/Sentry said no/)).toBeNull();
+  });
+
+  // spec: documentation/Data shared with an agent
+  it('says that a connected agent sends results to its provider', () => {
+    render(<PrivacyPolicy />);
+    expect(screen.getByText(/If you connect an AI agent.*sent to that agent and its provider/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/guaranteed|certif/i);
   });
 });

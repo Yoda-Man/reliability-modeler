@@ -53,8 +53,11 @@ export default function FailureNetworkGraph({ graphReport, palette }: { graphRep
     );
     const keystones = useMemo(() => new Set(graphReport.keystone_categories.map(k => k.name)), [graphReport]);
     const bridges = useMemo(
-        () => new Set(graphReport.keystone_categories.filter(k => k.is_bridge).map(k => k.name)),
-        [graphReport],
+        () => new Set([
+            ...graphReport.keystone_categories.filter(k => k.is_bridge).map(k => k.name),
+            ...(graph?.nodes ?? []).filter(n => n.is_bridge).map(n => n.id), // bridges need not be keystones
+        ]),
+        [graphReport, graph],
     );
 
     if (!graph || graph.nodes.length === 0) return null;

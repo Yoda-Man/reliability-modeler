@@ -40,7 +40,7 @@ export default function SentryView({ onAnalyze, isLoading }: SentryViewProps) {
         if (!knownOrg) return;
         let live = true;
         apiJson<{ projects: SentryProject[] }>(`/ingest/sentry/projects?org=${encodeURIComponent(orgSlug)}`, {}, 'Failed to list projects')
-            .then(d => { if (live) setProjectsFor({ org: orgSlug, list: d.projects }); })
+            .then(d => { if (live) { setProjectsFor({ org: orgSlug, list: d.projects }); setListError(''); } })
             .catch(err => { if (live) setListError(formatError(err)); });
         return () => { live = false; };
     }, [knownOrg, orgSlug]);
@@ -112,9 +112,9 @@ export default function SentryView({ onAnalyze, isLoading }: SentryViewProps) {
                             {visibleOrgs.map(o => <option key={o.slug} value={o.slug} label={o.name} />)}
                         </datalist>
                         {visibleOrgs.length > 0 && (
-                            <p className="mt-1 text-xs text-slate-500">{visibleOrgs.length} organizations available. Click the field to pick one.</p>
+                            <p className="mt-1 text-xs text-slate-500">{visibleOrgs.length} {visibleOrgs.length === 1 ? 'organization' : 'organizations'} available. Click the field to pick one.</p>
                         )}
-                        {listError && <p className="mt-1 text-xs text-amber-400">{listError}</p>}
+                        {connected && listError && <p className="mt-1 text-xs text-amber-400">{listError}</p>}
                     </div>
 
                     <div>
@@ -136,7 +136,7 @@ export default function SentryView({ onAnalyze, isLoading }: SentryViewProps) {
                             {projects.map(p => <option key={p.slug} value={p.slug} label={p.name} />)}
                         </datalist>
                         {projects.length > 0 && !analyzeAll && (
-                            <p className="mt-1 text-xs text-slate-500">{projects.length} projects in {orgSlug}.</p>
+                            <p className="mt-1 text-xs text-slate-500">{projects.length} {projects.length === 1 ? 'project' : 'projects'} in {orgSlug}.</p>
                         )}
                     </div>
 

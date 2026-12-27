@@ -42,6 +42,12 @@ def _make_categorized_list(single_label: bool = False) -> list:
     return events
 
 
+def _hub():
+    """Hub occurs often with X and with Y; X and Y rarely occur together."""
+    pairs = [("Hub, X", 30), ("Hub, Y", 30), ("X, Y", 3)]
+    return [("", h * 100.0, cats, "") for h, cats in enumerate(c for c, n in pairs for _ in range(n))]
+
+
 class TestBuildFailureGraphs:
     """Test graph construction from categorized data."""
 
@@ -72,12 +78,17 @@ class TestBuildFailureGraphs:
         pr_values = [c.pagerank for c in report.centrality]
         assert pr_values == sorted(pr_values, reverse=True)
 
+    # spec: failure-network/Hub category
     def test_keystone_detection(self):
-        data = _make_categorized_list()
-        report = build_failure_graphs(data)
-        assert report is not None
-        keystones = [c for c in report.centrality if c.is_keystone]
-        assert len(keystones) >= 1, "Should detect at least one keystone category"
+        report = build_failure_graphs(_hub())
+        assert [(c.node, c.is_bridge) for c in report.centrality if c.is_keystone] == [("Hub", True)]
+        nodes = {n["id"]: (n["is_keystone"], n["is_bridge"]) for n in report.graph_json["nodes"]}
+        assert nodes == {"Hub": (True, True), "X": (False, False), "Y": (False, False)}
+
+    # spec: failure-network/Equal categories
+    def test_equal_categories_are_not_highlighted(self):
+        report = build_failure_graphs([("", i / 4, "AB"[i % 2], "") for i in range(60)])
+        assert not any(c.is_keystone or c.is_bridge for c in report.centrality)
 
     def test_cascade_chains_exist(self):
         data = _make_categorized_list()
@@ -97,6 +108,7 @@ class TestBuildFailureGraphs:
             assert "id" in node
             assert "pagerank" in node
 
+    # spec: failure-network/Too little data
     def test_returns_none_for_too_few_events(self):
         data = [("2025-01-01T08:00:00", 0.0, "Database", "err")]
         report = build_failure_graphs(data)
@@ -107,8 +119,7 @@ class TestGraphInsights:
     """Test the insight text generator."""
 
     def test_generates_insights(self):
-        data = _make_categorized_list()
-        report = build_failure_graphs(data)
+        report = build_failure_graphs(_make_categorized_list(), min_cooccurrence=1)
         assert report is not None
         insights = generate_graph_insights(report)
         assert len(insights) > 0
@@ -143,6 +154,7 @@ class TestCascadeChainCounting:
         assert report is not None
         return {tuple(c.chain): c for c in report.cascade_chains}
 
+    # spec: failure-network/Recurring sequence
     def test_repeated_three_step_pattern_counted(self):
         chains = self._chains(self._repeated(5))
         abc = chains[("Database", "Network", "Memory")]
@@ -198,6 +210,7 @@ class TestCascadeChainCounting:
 
 
 class TestGraphEdgeCases:
+    # spec: failure-network/Too little data
     def test_single_category_returns_none(self):
         rows = [("t", float(i), "Database", "") for i in range(6)]
         assert build_failure_graphs(rows) is None
@@ -236,6 +249,7 @@ class TestTemporalProximityNormalisation:
     def _alternating(self, cats=("A", "B"), n=200):
         return [("x", i * 0.1, cats[i % len(cats)], "d") for i in range(n)]
 
+    # spec: failure-network/Link strength
     def test_weights_within_unit_interval(self):
         report = build_failure_graphs(self._alternating(("A", "B", "C")))
         assert report.cooccurrence_edges
@@ -247,17 +261,26 @@ class TestTemporalProximityNormalisation:
         assert sum(e.normalized_weight for e in report.cooccurrence_edges) == pytest.approx(1.0, abs=1e-3)
 
     def test_insight_reports_neighbour_count_not_weighted_degree(self):
-        report = build_failure_graphs(self._alternating())
-        a = next(c for c in report.centrality if c.node == "A")
-        assert a.neighbors == 1 and a.degree > 1000
+        report = build_failure_graphs(_hub())
+        hub = report.centrality[0]
+        assert hub.neighbors == 2 and hub.degree == 60
         lines = [l for l in generate_graph_insights(report) if "connected to" in l]
-        assert lines and all("connected to 1 other category" in l for l in lines)
+        assert lines and all("connected to 2 other categories" in l for l in lines)
 
+    # spec: failure-network/Link strength
     def test_multi_label_jaccard_unchanged(self):
         data = [("x", float(i), "A, B" if i % 2 else "A", "d") for i in range(10)]
         report = build_failure_graphs(data, min_cooccurrence=1)
         (edge,) = report.cooccurrence_edges
         assert edge.weight == 5 and edge.normalized_weight == pytest.approx(5 / 10)
+
+
+# spec: failure-network/Always followed
+def test_cascade_confidence_is_how_often_the_trigger_is_followed():
+    events = [("", i * 50 + gap, cat, "") for i in range(10)
+              for gap, cat in ((0, "A"), (0.5, "B"), (20, "C"), (20.5, "D"))]
+    edges = {(e["source"], e["target"]): e["confidence"] for e in build_failure_graphs(events).graph_json["cascade_edges"]}
+    assert edges == {("A", "B"): 1.0, ("C", "D"): 1.0}
 
 
 def test_cascade_latency_is_mean_of_gaps():

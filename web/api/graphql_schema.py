@@ -37,15 +37,15 @@ class CentralityScoreType(graphene.ObjectType):
     pagerank = graphene.Float(description="PageRank centrality (0-1)")
     betweenness = graphene.Float(description="Betweenness centrality (0-1)")
     degree = graphene.Int(description="Weighted degree in co-occurrence graph")
-    is_keystone = graphene.Boolean(description="Top 20% by PageRank")
-    is_bridge = graphene.Boolean(description="Top 20% by betweenness")
+    is_keystone = graphene.Boolean(description="Top 20% by PageRank and above average")
+    is_bridge = graphene.Boolean(description="Top 20% by betweenness and between other categories")
 
 
 class CascadeChainType(graphene.ObjectType):
     chain = graphene.List(graphene.String, description="Ordered list of categories in the cascade")
-    occurrence_count = graphene.Int(description="Number of distinct trigger events at which this cascade sequence recurred")
+    occurrence_count = graphene.Int(description="Number of distinct starting events after which this sequence recurred")
     avg_latency_hours = graphene.Float(description="Average time from first to last failure in the chain")
-    confidence = graphene.Float(description="Occurrence count / number of events containing the trigger category")
+    confidence = graphene.Float(description="Occurrence count / number of events in the first category")
 
 
 class CommunityClusterType(graphene.ObjectType):
@@ -85,6 +85,8 @@ class GraphNodeType(graphene.ObjectType):
     pagerank = graphene.Float()
     degree = graphene.Int()
     community = graphene.Int()
+    is_keystone = graphene.Boolean()
+    is_bridge = graphene.Boolean()
 
 
 class GraphEdgeType(graphene.ObjectType):
@@ -167,7 +169,7 @@ class Query(graphene.ObjectType):
         CentralityScoreType,
         analysis_id=graphene.String(required=True),
         limit=graphene.Int(default_value=10, description="1..100"),
-        description="Get the most central (keystone) failure categories",
+        description="Failure categories ranked by PageRank, with keystone and bridge marks",
     )
 
     cascade_chains = graphene.List(
@@ -385,8 +387,9 @@ def get_categorized_data(analysis_id: str) -> Optional[list]:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         logger.warning("Analysis file %s is unreadable or corrupt; ignoring it", disk_path, exc_info=True)
         return None
-    if not isinstance(data, list):
-        logger.warning("Analysis file %s has unexpected shape (%s); ignoring it", disk_path, type(data).__name__)
+    if not isinstance(data, list) or not all(
+            isinstance(r, list) and len(r) >= 3 and isinstance(r[1], (int, float)) and isinstance(r[2], str) for r in data):
+        logger.warning("Analysis file %s has unexpected shape; ignoring it", disk_path)
         return None
     return data
 

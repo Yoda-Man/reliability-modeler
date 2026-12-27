@@ -86,6 +86,7 @@ def test_fit_model_mo():
     assert ll is not None and ll > -np.inf
 
 
+# spec: reliability-forecast/Too few failures
 def test_fit_model_too_few_points():
     """fit_model should return None for fewer than 3 data points."""
     from modeler.models import fit_model
@@ -137,6 +138,7 @@ def solvers():
     return VALID_OPTIMIZATION_METHODS
 
 
+# spec: reliability-forecast/Known parameters are recovered
 def test_go_recovers_parameters_at_250k_events(solvers):
     from modeler.models import fit_model
     a, b, T = 250000.0, 0.005, 720.0
@@ -149,6 +151,7 @@ def test_go_recovers_parameters_at_250k_events(solvers):
         assert total == pytest.approx(params[0])
 
 
+# spec: reliability-forecast/Known parameters are recovered
 def test_mo_recovers_parameters_at_250k_events(solvers):
     from modeler.models import fit_model, mo_loglik
     lam0, theta, T = 2000.0, 1e-5, 720.0
@@ -177,12 +180,22 @@ def test_go_fit_is_the_mle():
 
 # ── No valid fit ─────────────────────────────────────────────────────────────
 
+# spec: reliability-forecast/Growth could be chance
+@pytest.mark.parametrize("model", ["go", "mo"])
+def test_no_fit_when_growth_could_be_chance(model):
+    from modeler.models import fit_model
+    rng = np.random.default_rng(0)
+    fits = sum(fit_model(np.sort(rng.uniform(0, 720, 100)), 720.0, model)[0] is not None for _ in range(100))
+    assert fits <= 10  # 5% expected at 95% confidence
+
+
 @pytest.mark.parametrize("model", ["go", "mo"])
 def test_no_fit_when_observation_period_is_zero(model):
     from modeler.models import fit_model
     assert fit_model(np.zeros(6), 0.0, model_name=model) == (None, None, None)
 
 
+# spec: reliability-forecast/Constant failure rate
 @pytest.mark.parametrize("model", ["go", "mo"])
 def test_no_fit_for_evenly_spaced_events(model):
     """A constant failure rate has no reliability growth: the MLE is on the boundary."""
@@ -191,6 +204,7 @@ def test_no_fit_for_evenly_spaced_events(model):
     assert fit_model(t, 720.0, model_name=model) == (None, None, None)
 
 
+# spec: reliability-forecast/Rising failure rate
 @pytest.mark.parametrize("model", ["go", "mo"])
 def test_no_fit_for_rising_failure_rate(model):
     from modeler.models import fit_model

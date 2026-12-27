@@ -7,7 +7,7 @@
 #
 # Environment:
 #   COMPOSE_PROJECT_NAME  compose project whose volumes to back up
-#                         (default: name of the repository directory)
+#                         (default: the value in .env, else the repository directory name)
 #
 # Safe to run while the stack is up: the API writes files atomically
 # (tmp file + rename). For a guaranteed-quiescent copy, stop the api service
@@ -16,6 +16,9 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -z "${COMPOSE_PROJECT_NAME:-}" ] && [ -f "${REPO_ROOT}/.env" ]; then  # compose reads it from .env too
+  COMPOSE_PROJECT_NAME="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "${REPO_ROOT}/.env" | tail -1 | tr -d "\"' \r")"
+fi
 PROJECT="${COMPOSE_PROJECT_NAME:-$(basename "${REPO_ROOT}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')}"
 BACKUP_DIR="${1:-${REPO_ROOT}/backups}"
 HELPER_IMAGE="${HELPER_IMAGE:-busybox:1.37}"

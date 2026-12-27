@@ -63,18 +63,29 @@ function buildHeatmapData(categorized: CategorizedFailure[]) {
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const HOUR_LABELS = Array.from({ length: 24 }, (_, i) => `${i}h`);
 
-function computeMTBFOverTime(categorized: CategorizedFailure[], windowSize: number = 10) {
-    const points: Array<{ hour: number; mtbf: number; failures: number }> = [];
-    for (let i = windowSize; i < categorized.length; i += Math.max(1, Math.floor(windowSize / 2))) {
-        const slice = categorized.slice(Math.max(0, i - windowSize), i);
-        if (slice.length < 2) continue;
-        const times = slice.map(r => Number(r[1])).sort((a, b) => a - b);
-        let totalGap = 0;
-        for (let j = 1; j < times.length; j++) totalGap += times[j] - times[j - 1];
-        const mtbf = totalGap / (times.length - 1);
-        points.push({ hour: Number(categorized[i][1]), mtbf: parseFloat(mtbf.toFixed(2)), failures: i });
+export function computeMTBFOverTime(categorized: CategorizedFailure[], windowSize: number = 10) {
+    const points: Array<{ hour: number; mtbf: number }> = [];
+    // Step back from the end, so the last window always covers the newest failures.
+    for (let end = categorized.length; end >= Math.max(2, windowSize); end -= Math.max(1, Math.floor(windowSize / 2))) {
+        const times = categorized.slice(end - windowSize, end).map(r => Number(r[1])).sort((x, y) => x - y);
+        const last = times[times.length - 1];
+        points.unshift({ hour: last, mtbf: parseFloat(((last - times[0]) / (times.length - 1)).toFixed(2)) });
     }
     return points;
+}
+
+/** Categories by failure count and centrality. Those without a centrality are left out: their position is unknown. */
+export function riskLandscape(categorized: CategorizedFailure[], graphReport?: GraphReport | null) {
+    const centrality = new Map((graphReport?.graph_json?.nodes ?? []).map(n => [n.id, n.pagerank]));
+    return buildCategoryCounts(categorized).flatMap(({ name, value }) => {
+        const c = centrality.get(name);
+        return c === undefined ? [] : [{ name, failures: value, centrality: c, impact: value * c }];
+    }).slice(0, 8);
+}
+
+/** Three significant digits, so small rates don't round to zero. */
+function short(value: number): string {
+    return Number(value.toPrecision(3)).toString();
 }
 
 // ── Sub-components ──────────────────────────────────────────────────────────
@@ -107,14 +118,14 @@ function KPICard({ title, value, icon, description, tooltip }: {
 
 function GraphInsightCard({ graphReport }: { graphReport: GraphReport | null | undefined }) {
     const [expanded, setExpanded] = useState(false);
-    if (!graphReport || !graphReport.keystone_categories || graphReport.keystone_categories.length === 0) {
+    if (!graphReport?.keystone_categories?.length) {
         return (
             <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800/50 backdrop-blur-xl">
                 <div className="flex items-center space-x-2 mb-2">
                     <Network className="w-4 h-4 text-slate-500" />
                     <h3 className="text-sm font-semibold text-slate-400">Fault Network Intelligence</h3>
                 </div>
-                <p className="text-xs text-slate-500">Install networkx on the API server to unlock graph-powered insights.</p>
+                <p className="text-xs text-slate-500">{graphReport ? 'No category stands out: failures are spread evenly.' : 'Needs at least 5 failures in 2 or more categories.'}</p>
             </div>
         );
     }
@@ -184,21 +195,7 @@ function SampleNote({ caption }: { caption: string | null }) {
 }
 
 function RiskBubbleChart({ categorized, graphReport, caption }: { categorized: CategorizedFailure[]; graphReport?: GraphReport | null; caption: string | null }) {
-    const data = useMemo(() => {
-        const counts = buildCategoryCounts(categorized);
-        const pagerankMap: Record<string, number> = {};
-        if (graphReport?.keystone_categories) {
-            for (const kc of graphReport.keystone_categories) {
-                pagerankMap[kc.name] = kc.pagerank;
-            }
-        }
-        return counts.slice(0, 8).map(c => ({
-            name: c.name,
-            failures: c.value,
-            centrality: pagerankMap[c.name] || 0.01,
-            impact: Math.round(c.value * (pagerankMap[c.name] || 0.05) * 100),
-        }));
-    }, [categorized, graphReport]);
+    const data = useMemo(() => riskLandscape(categorized, graphReport), [categorized, graphReport]);
 
     if (data.length === 0) return null;
 
@@ -207,7 +204,7 @@ function RiskBubbleChart({ categorized, graphReport, caption }: { categorized: C
             <h3 className="text-sm font-semibold text-white mb-4 flex items-center space-x-2">
                 <Target className="w-4 h-4 text-rose-400" />
                 <span>Risk Landscape</span>
-                <span className="text-[10px] text-slate-500 font-normal ml-2">size = failure count, x = centrality</span>
+                <span className="text-[10px] text-slate-500 font-normal ml-2">size = failures × centrality</span>
                 <SampleNote caption={caption} />
             </h3>
             <div className="h-64">
@@ -247,7 +244,7 @@ function MTBFTrendChart({ categorized, windowSize = 20, caption }: { categorized
     if (data.length < 2) {
         return (
             <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800/50 backdrop-blur-xl flex items-center justify-center h-64">
-                <p className="text-xs text-slate-500">Need more data for MTBF trend (min {windowSize + 2} failures).</p>
+                <p className="text-xs text-slate-500">Need more data for MTBF trend (at least {Math.ceil(windowSize * 1.5)} failures).</p>
             </div>
         );
     }
@@ -298,7 +295,7 @@ function FailureHeatmap({ categorized, caption }: { categorized: CategorizedFail
             <h3 className="text-sm font-semibold text-white mb-4 flex items-center space-x-2">
                 <CalendarClock className="w-4 h-4 text-amber-400" />
                 <span>Failure Heatmap</span>
-                <span className="text-[10px] text-slate-500 font-normal">day of week × hour of day</span>
+                <span className="text-[10px] text-slate-500 font-normal">day of week × hour of day, your local time</span>
                 <SampleNote caption={caption} />
                 <span className="text-[10px] text-slate-600 ml-auto">{total} events</span>
             </h3>
@@ -357,10 +354,8 @@ export default function Dashboard({ data }: { data: AnalysisResults }) {
     const categoryData = useMemo(() => buildCategoryCounts(data.categorized_failures), [data.categorized_failures]);
     const recentFailures = useMemo(() => data.categorized_failures.slice(-50).reverse(), [data.categorized_failures]);
     const caption = sampleCaption(data.categorized_failures.length, data.categorized_total);
-    const mtbf = data.summary.duration_hours / (data.summary.total_failures || 1);
-    const residuals = bestModel?.total_expected_failures
-        ? Math.max(0, Math.round(bestModel.total_expected_failures - data.summary.total_failures))
-        : null;
+    const { total_failures: total, duration_hours: hours } = data.summary;
+    const expected = bestModel?.expected_failures;
 
     return (
         <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
@@ -388,7 +383,7 @@ export default function Dashboard({ data }: { data: AnalysisResults }) {
                 <div role="note" className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-start space-x-3">
                     <AlertTriangle className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" />
                     <p className="text-sm text-amber-200">
-                        Some busy projects hit Sentry&apos;s event cap; the timeline was trimmed to a common start.
+                        Sentry&apos;s event cap was hit, so only the most recent part of the period was analysed.
                     </p>
                 </div>
             )}
@@ -409,19 +404,19 @@ export default function Dashboard({ data }: { data: AnalysisResults }) {
             <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
                 <KPICard title="Total Failures" value={data.summary.total_failures.toString()}
                     icon={<AlertTriangle className="text-amber-500 w-4 h-4" />}
-                    description="Incidents logged" tooltip="Raw count of unique failure events in the dataset." />
-                <KPICard title="MTBF" value={mtbf.toFixed(1) + 'h'}
+                    description="Incidents logged" tooltip="Failure events in the analysed period, without ignored ones." />
+                <KPICard title="MTBF" value={total > 1 && hours > 0 ? short(hours / total) + 'h' : 'N/A'}
                     icon={<Activity className="text-blue-500 w-4 h-4" />}
                     description="Mean time between failures" tooltip="Average hours between failures. Higher = more reliable." />
-                <KPICard title="Predicted Residuals" value={residuals !== null ? residuals.toString() : 'N/A'}
+                <KPICard title="Expected Failures" value={expected !== undefined ? Math.round(expected).toString() : 'N/A'}
                     icon={<TrendingDown className="text-rose-500 w-4 h-4" />}
-                    description="Failures remaining" tooltip="Statistical estimate of undiscovered faults." />
+                    description={data.future_hours ? `In the next ${data.future_hours}h` : 'In the forecast period'} tooltip="Failures the best model expects in the forecast period if nothing changes." />
                 <KPICard title="Best Model" value={bestModel ? bestModel.name.split('-')[0] : 'None'}
                     icon={<CheckCircle className="text-emerald-500 w-4 h-4" />}
                     description={bestModel ? `AIC: ${bestModel.aic.toFixed(1)}` : 'No model fitted'} tooltip="AIC measures fit quality. Lower is better." />
-                <KPICard title="Failure Rate" value={(data.summary.total_failures / Math.max(1, data.summary.duration_hours)).toFixed(2) + '/h'}
+                <KPICard title="Failure Rate" value={hours > 0 ? short(total / hours) + '/h' : 'N/A'}
                     icon={<Zap className="text-purple-500 w-4 h-4" />}
-                    description="Failures per hour" tooltip="Overall failure intensity across the observation period." />
+                    description="Failures per hour" tooltip="Failures divided by the hours observed." />
             </div>
 
             <TopIssues issues={data.top_issues} />

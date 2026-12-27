@@ -1,11 +1,13 @@
 # Reliability Modeler
 
-Turn the errors you already collect in Sentry into reliability forecasts: MTBF, remaining faults and the failure patterns that drive them.
+Turn the errors you already collect in Sentry into reliability forecasts: MTBF, the failures to expect next, and the bugs to fix first.
 
-[![Version](https://img.shields.io/badge/version-2.15.0-blue)](CHANGELOG.md)
+<p align="center"><img src="docs/banner.png" alt="Reliability Modeler" width="900"></p>
+
+[![Version](https://img.shields.io/badge/version-2.17.0-blue)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docker Hub](https://img.shields.io/badge/docker-trustaldo%2Freliability--modeler--api-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/trustaldo/reliability-modeler-api)
-[![Python 3.13](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Python 3.15](https://img.shields.io/badge/python-3.15-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)](https://nextjs.org/)
 
 ![Dashboard](docs/screenshots/dashboard.png)
@@ -19,19 +21,19 @@ Turn the errors you already collect in Sentry into reliability forecasts: MTBF, 
 **Reliability modelling**
 - Fits Goel-Okumoto (GO) and Musa-Okumoto (MO) NHPP models by maximum likelihood.
 - Reports AIC, parameters and expected total failures per model; the Dashboard picks the best (lowest AIC).
-- Dashboard KPIs: total failures, MTBF, failure rate, predicted residual faults, best model.
+- Dashboard KPIs: total failures, MTBF, failure rate, failures expected in the forecast period, best model.
 - Projects cumulative failures and failure intensity over a forecast horizon you choose (1 to 100,000 hours).
 - Refuses to report an impossible fit: no growth, too little data, or a boundary optimum gives "No model could be fitted".
 
 **Failure graph analytics**
 - Co-occurrence and cascade graphs over fault categories (NetworkX).
-- Keystone categories (top 20% PageRank) and bridge categories (top 20% betweenness).
+- Keystone categories (top 20% PageRank and above average) and bridge categories (top 20% betweenness). None are marked when no category stands out.
 - Recurring cascade chains with occurrence count, latency and confidence.
-- Louvain communities, graph density and plain-language insights.
+- Louvain communities, graph density and plain-language summaries.
 - Cross-analysis view of categories that are keystone most often.
 - Top Issues: failures ranked by Sentry issue (one row per bug) with share, location, burst flag and a Sentry link, plus warnings when the taxonomy is too coarse or one bug dominates the model.
 - `Ignore [...]` taxonomy rules leave bot probes and other noise out of models and rankings.
-- Interactive failure-network view on the Dashboard: categories sized by PageRank, coloured by community, with co-occurrence links and cascade arrows; click a category to see what it triggers and what triggers it.
+- Interactive failure-network view on the Dashboard: categories sized by PageRank, coloured by community, with co-occurrence links and cascade arrows; click a category to see what follows it and what it follows. Links show co-occurrence and order, not cause.
 
 **Sentry ingestion**
 - Pull 1 to 90 days of events from one project, or aggregate every project in an org.
@@ -53,7 +55,7 @@ Turn the errors you already collect in Sentry into reliability forecasts: MTBF, 
 <table>
   <tr>
     <td width="50%"><img src="docs/screenshots/issues.png" width="100%" alt="Top issues"><br><sub><b>Top issues</b>: one row per Sentry issue: share of failures, culprit, last seen, burst flag and Sentry link. Fix from the top.</sub></td>
-    <td width="50%"><img src="docs/screenshots/network.png" width="100%" alt="Failure network graph"><br><sub><b>Failure network</b>: keystones, bridges, co-occurrence and cascades; click a category for its triggers.</sub></td>
+    <td width="50%"><img src="docs/screenshots/network.png" width="100%" alt="Failure network graph"><br><sub><b>Failure network</b>: keystones, bridges, co-occurrence and cascades; click a category to see what follows it.</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/sentry.png" width="100%" alt="Sentry analysis form"><br><sub><b>Run an analysis</b>: connect Sentry once, pick any organization and project (or all projects), look-back window, forecast horizon.</sub></td>
@@ -93,7 +95,7 @@ docker compose ps        # both services should become "healthy"
 
 Open **http://localhost:3000** and sign in with `UI_USERNAME` (default `admin`) and `UI_PASSWORD`. Go to **Sentry**, enter your org and project, then **Pull & Analyze**.
 
-`docker compose` refuses to start if `RELIABILITY_API_KEY` or `UI_PASSWORD` is missing. Pin a release with `IMAGE_TAG=2.15.0` in `.env`.
+`docker compose` refuses to start if `RELIABILITY_API_KEY` or `UI_PASSWORD` is missing. Pin a release with `IMAGE_TAG=2.17.0` in `.env`.
 
 ## Architecture
 
@@ -127,11 +129,11 @@ The browser never sees the API key; the UI proxy injects it server-side. Port 80
 | Sidebar tab | Shows |
 |-------------|-------|
 | Sentry | Analysis form: org, project or "Analyze all projects", look-back (1-90 days), forecast horizon (hours) |
-| Dashboard | KPIs, model comparison, reliability forecast, intensity, categories, MTBF trend, heatmap, risk landscape, fault network, project breakdown, recent events, Print Report |
-| Trends | MTBF and failure-rate charts per source, with a source selector and improving/stable/degrading verdict |
+| Dashboard | KPIs, top issues, warnings, model comparison, reliability forecast, intensity, categories, MTBF trend, heatmap, risk landscape, fault network, project breakdown, recent events, Print Report |
+| Trends | MTBF and failure-rate charts per source, with a source selector and improving/stable/degrading verdict (none when the runs cannot be compared) |
 | Logs Archive | Paginated, searchable list of archived runs |
 | Configurations | Fault taxonomy editor, multi-label tagging, optimisation method, tolerance |
-| Methodology | GO and MO formulas, AIC and residuals explained |
+| Methodology | GO and MO formulas, AIC and expected failures explained |
 | AI Agents (MCP) | Install, register and credential steps for MCP clients |
 | User Manual, Privacy Policy, About Project | Reference pages |
 
@@ -142,12 +144,12 @@ A system status badge polls `/api/health` and shows Operational, Degraded, Error
 | Step | What happens |
 |------|--------------|
 | 1. Ingest | Pulls events newest-first, 100 per page, up to 50 pages (5,000 events) per project. Retries 429/5xx with backoff. |
-| 2. Categorise | Matches event title, exception type, release and environment against `fault_categories.conf` keywords. No match gives `Uncategorized`. |
+| 2. Categorise | Matches event title, exception type, release and environment against `fault_categories.conf` keywords. Keywords of up to 3 characters must match a whole word, and 4-5 characters the start of a word (`io` does not match "Validation"). No match gives `Uncategorized`. |
 | 3. Fit models | GO profiles out `a` and solves `b` with a bounded 1-D search. MO profiles out theta and searches with the configured solver. |
 | 4. Graph analytics | Builds co-occurrence and cascade graphs (2 h window, min co-occurrence 3). Needs at least 5 events. |
-| 5. Archive | Stores the run summary, categorised events and reliability plot under `OUTPUT_DIR`. Returns an ID like `AN-20261016-142233-a1b2c3`. |
+| 5. Archive | Stores the run summary, categorised events, issue figures, sample event IDs and reliability plot under `OUTPUT_DIR`. Returns an ID like `AN-20261016-142233-a1b2c3`. |
 
-**No-fit rules.** A model is not reported when there are fewer than 3 events, the time span is zero, the mean event time is at least half the window (no reliability growth), or the optimum sits on the search boundary. `models` may then be empty.
+**No-fit rules.** A model is not reported when there are fewer than 3 events, the time span is zero, the failure rate does not decrease significantly (Laplace trend test, 95%), or the optimum sits on the search boundary. `models` may then be empty.
 
 **Event cap and `truncated`.** With `project: "all"`, up to 50 projects are analysed. If any project hit its 5,000-event cap, every project is trimmed to a common start so the merged timeline is not skewed, and the response carries `truncated: true`. The Dashboard shows a warning.
 
@@ -169,10 +171,10 @@ Every variable is documented in [`.env.example`](.env.example).
 | `TRUST_PROXY` | `false` | no | `true` only behind a reverse proxy that sets `X-Forwarded-For` |
 | `ALLOWED_ORIGINS` | `http://localhost:3000` | no | CORS origins, only for direct browser calls to the API |
 | `LOG_LEVEL` | `INFO` | no | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
-| `RETENTION_DAYS` | `90` | no | Prune archives, analyses and plots at startup and daily; `0` disables |
+| `RETENTION_DAYS` | `90` | no | Remove stored results at startup and daily; `0` disables |
 | `ANALYSIS_TIMEOUT_SECONDS` | `120` | no | Max seconds for the Sentry fetch and for the analysis |
 | `MAX_BODY_BYTES` | `1048576` | no | API request body limit |
-| `RATE_LIMIT_PER_MINUTE` | `30` | no | API requests per minute per client IP |
+| `RATE_LIMIT_PER_MINUTE` | `120` | no | API requests per minute, shared by all UI users unless `TRUST_PROXY=true` |
 | `API_CPUS` / `UI_CPUS` | `1` / `1` | no | CPU limit per container; keep at or below `nproc` |
 | `API_MEMORY` / `UI_MEMORY` | `1g` / `512m` | no | Memory limit per container |
 | `IMAGE_TAG` | `latest` | no | Image tag to run; pin in production, change to roll back |
@@ -201,7 +203,7 @@ The browser and MCP server reach these routes as `/api/<path>` through the UI pr
 | GET | `/config/sentry` | API key | Whether a Sentry token is connected, its source (`environment`, `ui`, `none`) and type. Never returns the token |
 | POST | `/config/sentry` | API key | `{"token": "..."}` checks the token with Sentry and saves it (mode 0600 in `config_data`); `{"token": ""}` removes it. 409 when `SENTRY_AUTH_TOKEN` is set |
 | GET | `/logs?limit=&offset=` | API key | Paginated archive, newest first (limit 1-200) |
-| POST | `/logs/prune?retention_days=` | API key | Delete archived files older than N days (minimum 7) |
+| POST | `/logs/prune?retention_days=` | API key | Delete stored results older than N days (7 to 36500, default `RETENTION_DAYS`) |
 | GET | `/trends` | API key | Cross-run MTBF and failure-rate trends, grouped per source (`groups`) |
 | GET | `/report/{id}/html` | API key | Self-contained, print-ready HTML report for one run |
 | GET | `/analyses/{id}/brief` | API key | One-call summary for agents: verdict, trend, top issues, keystones, warnings, next steps |
@@ -219,7 +221,7 @@ The browser and MCP server reach these routes as `/api/<path>` through the UI pr
 |-------|---------|
 | `availableAnalyses` | Analysis IDs available for graph queries |
 | `failureGraph(analysisId, cascadeWindowHours, minCooccurrence)` | `graphMetrics`, `centralityScores`, `cascadeChains`, `communities`, `cooccurrenceEdges`, `graphJson` |
-| `keystoneCategories(analysisId, limit)` | Categories ranked by PageRank, with `isKeystone` and `isBridge` |
+| `keystoneCategories(analysisId, limit)` | All categories ranked by PageRank, with `isKeystone` and `isBridge` marks |
 | `cascadeChains(analysisId, limit)` | `chain`, `occurrenceCount`, `avgLatencyHours`, `confidence` |
 | `keystoneCategoriesAcross(limit)` | `keystoneCount` and `avgPagerank` across the 50 most recent analyses |
 
@@ -251,11 +253,11 @@ Setup, credentials (`RM_URL`, `RM_USERNAME`, `RM_PASSWORD`, `RM_API_KEY`) and cl
 
 ## Development
 
-Python 3.13 and Node 22, matching the images.
+Python 3.15 and Node 22, matching the images.
 
 ```bash
 # Python
-python3.13 -m venv .venv && source .venv/bin/activate
+python3.15 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 
 # API
@@ -282,9 +284,23 @@ API_URL=http://127.0.0.1:8000 RELIABILITY_API_KEY=dev-key UI_PASSWORD=dev npm ru
 | `make build` | Build both images locally, tagged `:<VERSION>` |
 | `make smoke` | Smoke-test the built images in a throwaway compose project |
 | `make push` | Multi-arch build and push `:<VERSION>` and `:latest` (asks to confirm) |
+| `make hub-docs` | Publish `docs/dockerhub.md` to both Docker Hub pages (asks for an access token) |
 | `make up` / `make down` / `make logs` | Run, stop (volumes kept) and follow the stack |
 | `make backup` / `make restore FILE=...` | Back up or restore the data volumes |
 | `make clean` | Remove local images and caches |
+
+### Spec-driven development
+
+[`openspec/specs/`](openspec/specs) states what the system must do: 15 capabilities, each with testable scenarios. Every scenario is linked to a test by a comment (`# spec: <capability>/<scenario name>`), and `tests/unit/test_spec_coverage.py` fails when a scenario has no test.
+
+| Step | Command |
+|------|---------|
+| List the specs | `openspec list --specs` |
+| Propose a change | `openspec new change <name>`, then write the proposal, spec deltas, design and tasks |
+| Check it | `openspec validate --all --strict` |
+| Merge it into the specs once built and tested | `openspec archive <name>` |
+
+Claude Code users can run `/opsx:propose`, `/opsx:apply` and `/opsx:archive` instead.
 
 ## Operations
 
@@ -295,24 +311,24 @@ API_URL=http://127.0.0.1:8000 RELIABILITY_API_KEY=dev-key UI_PASSWORD=dev npm ru
 | End-user guide | [`USER_MANUAL.md`](USER_MANUAL.md) |
 | Release notes | [`CHANGELOG.md`](CHANGELOG.md) |
 
-**Backups.** `scripts/backup.sh` archives `output_data` and `config_data` into a timestamped `.tar.gz` (mode 0600). `scripts/restore.sh` verifies the archive before replacing volumes; stop the stack first.
+**Backups.** `scripts/backup.sh` archives `output_data` and `config_data` into a timestamped `.tar.gz` (mode 0600). It includes a Sentry token connected in the UI, so keep it private. `scripts/restore.sh` verifies the archive before replacing volumes; stop the stack first.
 
 **CI.** `.github/workflows/test.yml` runs on pushes and PRs to `main`: unit tests (75% coverage floor), MCP tests, API integration tests, UI lint/typecheck/test/build, `npm audit`, `pip-audit`, Docker build and smoke test.
 
-**Releases.** `.github/workflows/release.yml` publishes multi-arch images to Docker Hub. It runs only from `main` or a `v*` tag matching `__version__` in `modeler/__init__.py`, after the full test suite passes.
+**Releases.** `.github/workflows/release.yml` publishes multi-arch images to Docker Hub. It runs only from `main` or a `v*` tag matching `__version__` in `modeler/__init__.py`, after the full test suite passes. Run `make hub-docs` afterwards to update the Docker Hub pages.
 
 ## Security notes
 
 | Area | Behaviour |
 |------|-----------|
-| UI | HTTP Basic auth on every route except `/healthz`; constant-time credential checks |
+| UI | HTTP Basic auth on every route except `/healthz`; constant-time credential checks. There is one shared login and no lockout after wrong passwords, so use a long random one |
 | API | `X-API-Key` on every route except `/health` and `/health/live`, including docs and metrics. Refuses to start without a key |
 | Network | Only the UI port is published; the API is reachable on the compose network only |
 | Secrets | The API key stays server-side in the UI proxy; it never reaches the browser |
 | Rate limiting | Per client IP on the API. Client `X-Forwarded-For` is ignored unless `TRUST_PROXY=true` |
 | Body limits | UI proxy: 1 MiB, and chunked POSTs without `Content-Length` get 411. API: `MAX_BODY_BYTES` |
-| Proxy methods | Only `GET` and `POST` are forwarded |
-| Containers | `no-new-privileges`, all capabilities dropped, non-root API user |
+| Proxy methods | Only `GET` and `POST` are forwarded, and changes sent by a browser from another website are refused |
+| Containers | `no-new-privileges`, all capabilities dropped, both run as non-root users |
 
 The API key is a shared secret on a trusted network, not a per-user identity. Rotate it as described in the runbook.
 

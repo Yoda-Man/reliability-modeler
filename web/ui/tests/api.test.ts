@@ -38,6 +38,7 @@ describe('errorFromResponse / formatError', () => {
 });
 
 describe('classifyHealth', () => {
+  // spec: service-health/Badge states
   it('maps API health responses to badge states', () => {
     expect(classifyHealth(200, { status: 'ok', version: '2.9.0' })).toMatchObject({ state: 'ok', version: '2.9.0' });
     expect(classifyHealth(200, {
@@ -50,6 +51,8 @@ describe('classifyHealth', () => {
     })).toMatchObject({ state: 'error', detail: 'output not writable' });
     expect(classifyHealth(401, { detail: 'x' } as never)).toMatchObject({ state: 'error', detail: 'HTTP 401' });
   });
+  // spec: dashboard/API unreachable
+  // spec: service-health/Badge states
   it('treats proxy failures and network errors as unreachable', () => {
     expect(classifyHealth(502, null).state).toBe('unreachable');
     expect(classifyHealth(504, null).state).toBe('unreachable');

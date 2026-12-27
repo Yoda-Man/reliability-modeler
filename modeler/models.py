@@ -49,6 +49,9 @@ _SHAPE_RANGE = (1e-6, 1e6)
 _BOUNDARY_FRACTION = 0.01
 
 
+LAPLACE_CRITICAL = -1.645  # one-sided 95%
+
+
 def _near_bound(x, lo, hi):
     margin = _BOUNDARY_FRACTION * (hi - lo)
     return x <= lo + margin or x >= hi - margin
@@ -81,9 +84,10 @@ def mo_profile_negloglik(log_beta, t, T):
 def fit_model(t, T, model_name='go', method='L-BFGS-B', tol=1e-10, maxiter=5000):
     """Maximum-likelihood fit of the GO or MO NHPP model.
 
-    Returns ``(params, loglik, total_expected)``, or ``(None, None, None)``
-    when no valid fit exists: fewer than 3 events, ``T <= 0``, a mean event
-    time of at least T/2 (no reliability growth), or an optimum that lies on the boundary of the search
+    Returns ``(params, loglik, total_expected)`` (``total_expected`` is None for
+    MO, whose expected failures grow without limit), or ``(None, None, None)``
+    when no valid fit exists: fewer than 3 events, ``T <= 0``, no significant
+    reliability growth (Laplace trend test, 95%), or an optimum that lies on the boundary of the search
     range (no reliability growth / degenerate data).
 
     GO is solved exactly: ``a`` is profiled out analytically and log(b) is
@@ -101,12 +105,13 @@ def fit_model(t, T, model_name='go', method='L-BFGS-B', tol=1e-10, maxiter=5000)
         logger.warning("Cannot fit %s model: observation period T=%s is not positive.", model_name, T)
         return none
 
-    # Both models have a decreasing intensity. When the mean event time is at
-    # least T/2 the data show no reliability growth: the GO likelihood has no
-    # finite maximum and the MO optimum collapses onto the constant-rate
-    # boundary (the profile likelihood's slope at beta=0 is n*(T/2 - mean t)).
-    if np.mean(t) / T >= 0.5:
-        logger.warning("No valid %s fit: failure rate is not decreasing (mean t / T >= 0.5).", model_name)
+    # Both models assume a decreasing failure rate. Random failures at a constant rate
+    # lean early half of the time and then "fit" with absurd totals, so require growth
+    # that is significant at 95% in the Laplace trend test.
+    laplace = (np.mean(t) / T - 0.5) * np.sqrt(12 * n)
+    if laplace > LAPLACE_CRITICAL:
+        logger.warning("No valid %s fit: no significant reliability growth (Laplace %.2f > %.3f).",
+                       model_name, laplace, LAPLACE_CRITICAL)
         return none
 
     lo, hi = np.log(_SHAPE_RANGE[0] / T), np.log(_SHAPE_RANGE[1] / T)
@@ -143,9 +148,6 @@ def fit_model(t, T, model_name='go', method='L-BFGS-B', tol=1e-10, maxiter=5000)
     if model_name == 'go':
         total_expected = params[0]
     else:
-        # Use a large time to approximate asymptotic total. For MO model,
-        # mu(inf) = (1/theta) * ln(1 + lambda0 * theta * inf) is unbounded,
-        # so we use a practical horizon of 1e6 hours (~114 years).
-        total_expected = mo_mu(1e6, params)
+        total_expected = None  # MO predicts failures forever: there is no finite total
 
-    return params, float(ll), float(total_expected)
+    return params, float(ll), None if total_expected is None else float(total_expected)

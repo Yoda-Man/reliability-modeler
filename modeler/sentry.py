@@ -15,13 +15,14 @@ Usage:
     )
 
 Requires:
-    - SENTRY_AUTH_TOKEN  (org-level token with `event:read` + `project:read`)
-    - SENTRY_BASE_URL    (optional; defaults to https://sentry.io/api/0/ for self-hosted)
+    - a personal or integration token with `event:read`, `project:read` and `org:read`
+    - SENTRY_BASE_URL    (self-hosted Sentry only)
 """
 
 from __future__ import annotations
 
 import email.utils
+import http.client
 import json
 import logging
 import os
@@ -37,7 +38,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from .data import load_fault_categories, categorize_description
+from .data import load_fault_categories, categorize_description, matches_keywords
 
 logger = logging.getLogger(__name__)
 
@@ -178,10 +179,28 @@ def _http_error_message(code: int, resource: str) -> str:
         return ("Sentry denied access (403). The token needs event:read, project:read and org:read; "
                 "organization tokens (sntrys_) can't read events.")
     if code == 404:
-        return f"Sentry {resource} not found (404). Check the slug."
+        return ("Sentry event not found (404). Sentry may have deleted it." if resource == "event"
+                else f"Sentry {resource} not found (404). Check the slug.")
     if code == 429:
         return "Sentry rate limit exceeded (429). Retry later or narrow the time window."
     return f"Sentry API error (HTTP {code})"
+
+
+class _SameSentryRedirects(urllib.request.HTTPRedirectHandler):
+    """urllib re-sends the Authorization header to wherever a redirect points. Follow
+    redirects only within the same host (or between sentry.io hosts), never down to HTTP."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old, new = urllib.parse.urlparse(req.full_url), urllib.parse.urlparse(newurl)
+        same_host = old.netloc == new.netloc or (old.hostname == new.hostname and new.scheme == "https")
+        downgrade = old.scheme == "https" and new.scheme != "https"
+        if downgrade or not (same_host or (_is_saas(req.full_url) and _is_saas(newurl))):
+            raise SentryError(f"Sentry redirected to a different server ({new.hostname}); the token was not sent "
+                              "there. Check SENTRY_BASE_URL.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_SameSentryRedirects)
 
 
 def _sentry_get_page(
@@ -206,7 +225,7 @@ def _sentry_get_page(
         req.add_header("Authorization", f"Bearer {auth_token}")
         req.add_header("Accept", "application/json")
         try:
-            with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_SECONDS) as resp:
+            with _opener.open(req, timeout=REQUEST_TIMEOUT_SECONDS) as resp:
                 try:
                     data = json.loads(resp.read().decode("utf-8"))
                 except (UnicodeDecodeError, json.JSONDecodeError) as e:
@@ -224,15 +243,17 @@ def _sentry_get_page(
                 _sleep(delay, cancel_event)
                 continue
             raise SentryError(_http_error_message(e.code, resource)) from e
-        except urllib.error.URLError as e:
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as e:
+            # The last three are raised as is when the connection fails while the body is being read.
+            reason = getattr(e, "reason", None) or e or type(e).__name__
             if attempt < MAX_RETRIES:
                 attempt += 1
                 delay = _retry_delay(attempt, None)
                 logger.warning("Sentry network error for %s (%s); retry %d/%d in %.1fs",
-                               resource, e.reason, attempt, MAX_RETRIES, delay)
+                               resource, reason, attempt, MAX_RETRIES, delay)
                 _sleep(delay, cancel_event)
                 continue
-            raise SentryError(f"Sentry network error: {e.reason}") from e
+            raise SentryError(f"Sentry network error: {reason}") from e
 
 
 def _paginate(
@@ -360,8 +381,7 @@ def _events_to_raw(events: List[dict], source: str, tag: Optional[str] = None) -
 
 def is_ignored(desc: str, fault_categories) -> bool:
     """True when ``desc`` matches a taxonomy line named Ignore, whatever its position in the file."""
-    d = (desc or "").lower()
-    return any(str(name).lower() == IGNORE_CATEGORY and any(kw in d for kw in kws)
+    return any(str(name).lower() == IGNORE_CATEGORY and matches_keywords(desc or "", kws)
                for name, kws in fault_categories or [])
 
 
@@ -371,25 +391,29 @@ def _index_events(events: List[dict], project: str, fault_categories, multi_labe
     Fill ``index`` in place from one project's events (newest first):
     ``samples``  category -> up to SAMPLES_PER_CATEGORY event refs, for stack-trace context;
     ``issues``   Sentry issue id -> title, culprit, location, category, count, first/last seen;
-    ``ignored``  events left out by Ignore rules (count, titles).
+    ``ignored``  title -> times of events left out by Ignore rules.
+    Events without a usable timestamp are not in the timeline, so they are not counted here either.
     Call :func:`finalize_event_index` once all projects are indexed.
     """
     samples = index.setdefault("samples", {})
     issues = index.setdefault("issues", {})
-    ignored = index.setdefault("ignored", {"count": 0, "titles": {}})
+    ignored = index.setdefault("ignored", {})
     for event in sorted(events, key=lambda e: str(e.get("dateCreated") or ""), reverse=True):
+        when = _parse_event_timestamp(event)
+        if when is None:
+            continue
+        ts = when.timestamp()
         desc = _event_description(event)
         desc = f"[project: {tag}] {desc}" if tag else desc
         title = str(event.get("title") or desc)[:200]
         if is_ignored(desc, fault_categories):
-            ignored["count"] += 1
-            ignored["titles"][title] = ignored["titles"].get(title, 0) + 1
+            ignored.setdefault(title, []).append(ts)
             continue
         cats = categorize_description(desc, fault_categories, multi_label)
         cats = cats if isinstance(cats, list) else [cats]
         event_id = str(event.get("eventID") or event.get("id") or "")
         event_id = event_id if _EVENT_ID_RE.match(event_id) else ""
-        date = str(event.get("dateCreated") or "")
+        date = when.isoformat()
         if event_id:
             for cat in cats:
                 bucket = samples.setdefault(cat, [])
@@ -403,16 +427,10 @@ def _index_events(events: List[dict], project: str, fault_categories, multi_labe
             issue = issues[group_id] = {
                 "group_id": group_id, "project": project, "title": title,
                 "culprit": event.get("culprit") or None, "location": event.get("location") or None,
-                "category": cats[0], "count": 0, "first_seen": date, "last_seen": date,
-                "sample_event_id": event_id or None, "_times": [], "_titles": {},
+                "category": cats[0], "sample_event_id": event_id or None,
+                "_times": {},  # title variant -> event times
             }
-        issue["count"] += 1
-        issue["_titles"][title] = issue["_titles"].get(title, 0) + 1
-        issue["first_seen"] = min(issue["first_seen"], date) if date else issue["first_seen"]
-        issue["last_seen"] = max(issue["last_seen"], date)
-        dt = _parse_event_timestamp(event)
-        if dt is not None:
-            issue["_times"].append(dt.timestamp())
+        issue["_times"].setdefault(title, []).append(ts)
 
 
 def issue_url(org: str, group_id: str, base_url: Optional[str] = None) -> Optional[str]:
@@ -436,21 +454,40 @@ def _is_burst(times: List[float]) -> bool:
 
 def finalize_event_index(index: Dict, org: str, base_url: Optional[str] = None) -> Dict:
     """Turn the raw index into its stored form: issues ranked by count with burst flags and
-    Sentry links, ignored titles reduced to the top 10."""
+    Sentry links, ignored titles reduced to the top 10. Events older than ``index["cutoff"]``
+    (epoch seconds, set when the timeline was trimmed) are left out, as they are in the timeline."""
+    cutoff = index.get("cutoff", float("-inf"))
+
+    def kept(by_title: Dict[str, List[float]]) -> Dict[str, List[float]]:
+        trimmed = {title: [t for t in times if t >= cutoff] for title, times in by_title.items()}
+        return {title: times for title, times in trimmed.items() if times}
+
+    def iso(ts: float) -> str:
+        return datetime.fromtimestamp(ts, timezone.utc).isoformat()
+
     issues = []
     for issue in index.get("issues", {}).values():
-        times = issue.pop("_times", [])
-        titles = issue.pop("_titles", {})
-        if titles:  # Sentry groups variants (e.g. different CORS origins); show the most common one
-            issue["title"] = max(titles.items(), key=lambda kv: kv[1])[0]
-        issues.append({**issue, "burst": _is_burst(times), "sentry_url": issue_url(org, issue["group_id"], base_url)})
+        by_title = kept(issue["_times"])
+        if not by_title:
+            continue
+        times = [t for ts in by_title.values() for t in ts]
+        issues.append({
+            **{k: v for k, v in issue.items() if k != "_times"},
+            # Sentry groups variants (e.g. different CORS origins); show the most common one
+            "title": max(by_title.items(), key=lambda kv: len(kv[1]))[0],
+            "count": len(times), "first_seen": iso(min(times)), "last_seen": iso(max(times)),
+            "burst": _is_burst(times), "sentry_url": issue_url(org, issue["group_id"], base_url),
+        })
     issues.sort(key=lambda i: (-i["count"], i["title"]))
-    ignored = index.get("ignored") or {"count": 0, "titles": {}}
-    top = sorted(ignored["titles"].items(), key=lambda kv: -kv[1])[:10]
+    ignored = {title: len(times) for title, times in kept(index.get("ignored") or {}).items()}
+    top = sorted(ignored.items(), key=lambda kv: -kv[1])[:10]
+    samples = {cat: [r for r in refs if datetime.fromisoformat(r["date"]).timestamp() >= cutoff]
+               for cat, refs in index.get("samples", {}).items()}
     return {
-        "samples": index.get("samples", {}),
+        "samples": {cat: refs for cat, refs in samples.items() if refs},
         "issues": issues,
-        "ignored": {"count": ignored["count"], "top_titles": [{"title": t, "count": c} for t, c in top]},
+        "ignored": {"count": sum(ignored.values()), "top_titles": [{"title": t, "count": c} for t, c in top]},
+        "skipped": index.get("skipped", []),
     }
 
 
@@ -672,6 +709,9 @@ def load_sentry_failures_all(
     would skew the merged timeline; so every project is trimmed to start at
     the latest "oldest kept event" among the truncated projects, and
     ``truncated`` is True.
+
+    Projects that cannot be read, or exceed the project limit, are listed with a
+    reason in ``event_index["skipped"]``. If none can be read, SentryError is raised.
     """
     fault_categories = load_fault_categories(config_path)
     org = _validate_slug(org, "org")
@@ -683,6 +723,8 @@ def load_sentry_failures_all(
     if len(projects) > max_projects:
         logger.warning("Sentry: org '%s' has %d projects; only the first %d are analysed",
                        org, len(projects), max_projects)
+    skipped = [{"project": str(p.get("slug", "")), "reason": f"over the limit of {max_projects} projects"}
+               for p in projects[max_projects:] if isinstance(p, dict)]
     projects = projects[:max_projects]
 
     if not projects:
@@ -691,6 +733,7 @@ def load_sentry_failures_all(
 
     per_project: List[Tuple[str, List[Tuple[datetime, str]]]] = []
     cutoff: Optional[datetime] = None
+    last_error: Optional[SentryError] = None
 
     for p in projects:
         _check_cancelled(cancel_event)
@@ -704,6 +747,8 @@ def load_sentry_failures_all(
             raise
         except SentryError as e:
             logger.warning("Sentry: skipping project %s: %s", slug, e)
+            skipped.append({"project": slug, "reason": str(e)})
+            last_error = e
             continue
 
         if event_index is not None:
@@ -715,6 +760,12 @@ def load_sentry_failures_all(
             cutoff = oldest if cutoff is None else max(cutoff, oldest)
         logger.info("Sentry: %s (%s) -> %d events", name, slug, len(raw))
 
+    if last_error is not None and not per_project:
+        raise last_error
+    if event_index is not None:
+        event_index["skipped"] = skipped
+        if cutoff is not None:
+            event_index["cutoff"] = cutoff.timestamp()
     if cutoff is not None:
         logger.warning("Sentry: event cap hit in org '%s'; trimming every project's events to "
                        "start at %s so the merged timeline is not skewed", org, cutoff.isoformat())

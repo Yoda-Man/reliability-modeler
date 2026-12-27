@@ -90,6 +90,7 @@ class TestJsonLogging:
         assert out["msg"] == "hello world" and out["request_id"] == "rid-1"
         assert out["ts"].endswith("+00:00")
 
+    # spec: service-health/Message with line breaks
     def test_quotes_and_newlines_escaped(self):
         line = JsonFormatter().format(self._record('a "quoted"\nline', ()))
         assert "\n" not in line

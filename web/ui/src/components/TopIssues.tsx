@@ -33,7 +33,7 @@ export default function TopIssues({ issues }: { issues?: TopIssue[] }) {
                     </thead>
                     <tbody>
                         {issues.map((issue, i) => {
-                            const pct = Math.round(issue.share * 100);
+                            const pct = issue.share > 0 && issue.share < 0.01 ? '<1%' : `${Math.round(issue.share * 100)}%`;
                             const where = issue.culprit || issue.location;
                             return (
                                 <tr key={issue.group_id} className="border-t border-slate-800/60 align-top">
@@ -53,9 +53,9 @@ export default function TopIssues({ issues }: { issues?: TopIssue[] }) {
                                     <td className="py-2 pr-3 min-w-[9rem]">
                                         <div className="flex items-center gap-2">
                                             <div className="flex-1 h-2 bg-slate-800/60 rounded overflow-hidden">
-                                                <div className="h-full bg-rose-500/70 rounded" style={{ width: `${pct}%` }} />
+                                                <div className="h-full bg-rose-500/70 rounded" style={{ width: `${Math.max(1, issue.share * 100)}%` }} />
                                             </div>
-                                            <span className="font-mono text-slate-300 whitespace-nowrap">{issue.count} · {pct}%</span>
+                                            <span className="font-mono text-slate-300 whitespace-nowrap">{issue.count} · {pct}</span>
                                         </div>
                                     </td>
                                     <td className="py-2 pr-3 text-slate-400 whitespace-nowrap" title={issue.last_seen}>{shortDate(issue.last_seen)}</td>

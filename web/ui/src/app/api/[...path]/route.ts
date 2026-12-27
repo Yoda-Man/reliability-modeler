@@ -8,6 +8,7 @@ import {
     formatLogLine,
     isAbortError,
     isAllowedMethod,
+    isCrossSiteRequest,
     parseTimeoutMs,
     parseTrustProxy,
     pickResponseHeaders,
@@ -43,6 +44,11 @@ async function proxy(req: NextRequest): Promise<Response> {
 
     if (!isAllowedMethod(method)) {
         return errorResponse(405, `Method ${method} not allowed`, requestId, { Allow: 'GET, POST' });
+    }
+
+    if (method === 'POST' && isCrossSiteRequest(req.headers)) {
+        log('warning', { msg: 'Cross-site request refused', request_id: requestId, method, path, status: 403 });
+        return errorResponse(403, 'Cross-site request refused', requestId);
     }
 
     const headers = new Headers({ 'X-Request-ID': requestId });

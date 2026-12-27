@@ -9,6 +9,7 @@ from modeler.data import (
 )
 
 
+# spec: failure-categorization/First matching rule wins
 def test_categorize_basic():
     categories = [('Database', {'db', 'sql'}), ('UI', {'button', 'css'})]
 
@@ -17,6 +18,7 @@ def test_categorize_basic():
     assert categorize_description("Something random", categories) == UNCATEGORIZED == "Uncategorized"
 
 
+# spec: failure-categorization/No rule matches
 def test_categorize_empty():
     categories = [('Database', {'db'})]
     assert categorize_description("", categories) == UNCATEGORIZED
@@ -25,6 +27,7 @@ def test_categorize_empty():
     assert categorize_description("nothing", categories, multi_label=True) == [UNCATEGORIZED]
 
 
+# spec: failure-categorization/Multi-label
 def test_categorize_multi_label():
     categories = [('Database', {'db'}), ('High Priority', {'critical'})]
     desc = "Critical DB failure"
@@ -33,6 +36,22 @@ def test_categorize_multi_label():
     assert labels == ["Database", "High Priority"]
     # single-label returns the first match in definition order
     assert categorize_description(desc, categories, multi_label=False) == "Database"
+
+
+# spec: failure-categorization/Keyword inside another word
+def test_short_keywords_do_not_match_inside_words():
+    rules = [("FileSystem", {"io"}), ("Concurrency", {"race"}), ("Database", {"db", "sql"}), ("Net", {"refused"})]
+    for text in ("Validation failed", "Unhandled exception", "Stack trace unavailable", "adblock detected"):
+        assert categorize_description(text, rules) == "Uncategorized", text
+
+
+# spec: failure-categorization/Keyword in a joined name
+def test_keywords_match_words_joined_words_and_long_parts():
+    rules = [("FileSystem", {"io"}), ("Concurrency", {"race"}), ("Database", {"db", "sql"}), ("Net", {"refused"})]
+    for text, category in {"IO error": "FileSystem", "IOException": "FileSystem", "race condition": "Concurrency",
+                           "SQLException": "Database", "userDb offline": "Database", "[db] down": "Database",
+                           "connect ECONNREFUSED": "Net"}.items():
+        assert categorize_description(text, rules) == category, text
 
 
 def test_parse_ignores_comments_and_junk():

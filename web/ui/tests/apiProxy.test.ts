@@ -26,13 +26,14 @@ function streamOf(...chunks: Uint8Array[]): ReadableStream<Uint8Array> {
 
 describe('request id', () => {
   it('accepts safe ids and trims whitespace', () => {
-    expect(sanitizeRequestId('abc-123_X.y')).toBe('abc-123_X.y');
+    expect(sanitizeRequestId('abc-123-X')).toBe('abc-123-X');
     expect(sanitizeRequestId('  abc  ')).toBe('abc');
   });
   it('rejects unsafe or oversized ids', () => {
     expect(sanitizeRequestId(null)).toBeNull();
     expect(sanitizeRequestId('')).toBeNull();
     expect(sanitizeRequestId('bad id')).toBeNull();
+    expect(sanitizeRequestId('a_b.c')).toBeNull(); // the API would strip these and log a different id
     expect(sanitizeRequestId('a\r\nInjected: 1')).toBeNull();
     expect(sanitizeRequestId('x'.repeat(129))).toBeNull();
   });
@@ -44,6 +45,7 @@ describe('request id', () => {
 });
 
 describe('method allowlist', () => {
+  // spec: access-control/Unsupported method
   it('allows only GET and POST', () => {
     expect(isAllowedMethod('GET')).toBe(true);
     expect(isAllowedMethod('post')).toBe(true);
@@ -125,6 +127,7 @@ describe('error shape', () => {
 });
 
 describe('response headers', () => {
+  // spec: access-control/Extra headers
   it('forwards only the allowlisted headers', () => {
     const out = pickResponseHeaders(new Headers({
       'content-type': 'image/png',
