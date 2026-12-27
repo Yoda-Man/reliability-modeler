@@ -71,13 +71,16 @@ push: _require-version _confirm-push _buildx ## Build multi-arch and push :VERSI
 	docker buildx build --builder $(BUILDER) --platform $(PLATFORMS) \
 	    --label org.opencontainers.image.version=$(VERSION) \
 	    -f web/api/Dockerfile \
-	    -t $(PREFIX)-api:$(VERSION) -t $(PREFIX)-api:latest \
+	    -t $(PREFIX)-api:$(VERSION) \
 	    --push .
 	docker buildx build --builder $(BUILDER) --platform $(PLATFORMS) \
 	    --label org.opencontainers.image.version=$(VERSION) \
 	    -f web/ui/Dockerfile \
-	    -t $(PREFIX)-ui:$(VERSION) -t $(PREFIX)-ui:latest \
+	    -t $(PREFIX)-ui:$(VERSION) \
 	    --push ./web/ui
+	@# :latest moves only after both images are up, so it never pairs two releases
+	docker buildx imagetools create -t $(PREFIX)-api:latest $(PREFIX)-api:$(VERSION)
+	docker buildx imagetools create -t $(PREFIX)-ui:latest $(PREFIX)-ui:$(VERSION)
 	@# multi-arch cache is kept in a Docker volume and otherwise grows by ~3 GB per release
 	docker buildx prune --builder $(BUILDER) --max-used-space 4gb -f >/dev/null
 	@echo "Pushed $(PREFIX)-{api,ui}:{$(VERSION),latest} for $(PLATFORMS)"

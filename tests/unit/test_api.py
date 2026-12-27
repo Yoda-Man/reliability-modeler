@@ -205,7 +205,7 @@ class TestHealth:
     def test_degraded_without_sentry_token(self, client):
         body = client.get("/health").json()
         assert body["status"] == "degraded"
-        assert body["version"] == "2.17.0"
+        assert body["version"] == "2.17.1"
         assert body["checks"] == {"output_writable": True, "config_readable": True,
                                   "sentry_token_configured": False}
         assert body["timestamp"].endswith("+00:00")
@@ -234,7 +234,7 @@ class TestHealth:
 
     def test_version_single_source(self, api_module):
         import modeler
-        assert api_module.app.version == modeler.__version__ == "2.17.0"
+        assert api_module.app.version == modeler.__version__ == "2.17.1"
 
 
 class TestMetrics:
@@ -1144,7 +1144,7 @@ class TestReport:
         for aid in ("AN-20260101-000000", "AN-20260101-000000-a1b2c3"):
             _write_log(out, aid, 12, 24.0)
             html = client.get(f"/report/{aid}/html").json()["html"]
-            assert aid in html and "UTC" in html and "2.17.0" in html
+            assert aid in html and "UTC" in html and "2.17.1" in html
             assert "data:image/png" not in html
 
     # spec: analysis-history/Report
@@ -1249,7 +1249,7 @@ def test_uvicorn_style_import_from_web_api_dir(tmp_path):
         cwd=REPO_ROOT / "web" / "api", env=env, capture_output=True, text=True, timeout=120,
     )
     assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip().endswith("2.17.0")
+    assert proc.stdout.strip().endswith("2.17.1")
 
 
 def test_import_refused_without_key(tmp_path):

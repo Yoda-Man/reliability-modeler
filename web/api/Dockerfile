@@ -6,7 +6,7 @@
 #
 # The base image is pinned by digest (python:3.15-slim multi-arch index).
 # To refresh: docker buildx imagetools inspect python:3.15-slim
-ARG PYTHON_IMAGE=python:3.15-slim@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f
+ARG PYTHON_IMAGE=python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 # ── Builder: install dependencies into a self-contained venv ─────────────────
 FROM ${PYTHON_IMAGE} AS builder

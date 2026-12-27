@@ -127,3 +127,13 @@ def test_links_lead_somewhere():
             if not target.exists() or (anchor and anchor not in _anchors(target.read_text(encoding="utf-8"))):
                 broken.append((doc, link))
     assert not broken
+
+
+# spec: deployment/Interrupted release
+def test_latest_moves_only_after_both_images_are_published():
+    release = REPO_ROOT / ".github" / "workflows" / "release.yml"
+    for source in ((REPO_ROOT / "Makefile").read_text(), release.read_text()):
+        last_build = max(source.rfind("--push ./web/ui"), source.rfind("tags: ${{ steps.tags.outputs.ui }}"))
+        moves = [m.start() for m in re.finditer(r"-t \S+:latest", source)]
+        assert last_build > 0 and moves
+        assert min(moves) > last_build

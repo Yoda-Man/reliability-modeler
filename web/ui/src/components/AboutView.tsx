@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Github, Globe, Heart, ShieldCheck } from 'lucide-react';
+import { CodeXml, Globe, Heart, ShieldCheck } from 'lucide-react';
 
 export default function AboutView() {
     return (
@@ -24,7 +24,7 @@ export default function AboutView() {
                     </p>
 
                     <div className="flex items-center space-x-6 mb-12">
-                        <SocialLink href="https://github.com/Yoda-Man/reliability-modeler" icon={<Github size={20} />} label="GitHub" />
+                        <SocialLink href="https://github.com/Yoda-Man/reliability-modeler" icon={<CodeXml size={20} />} label="GitHub" />
                         <div className="h-4 w-[1px] bg-slate-800" />
                         <SocialLink href="http://www.workforceanalytics.co.za/" icon={<Globe size={20} />} label="Website" />
                     </div>
