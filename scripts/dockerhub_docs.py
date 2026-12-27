@@ -59,8 +59,9 @@ def main() -> int:
         print("Page is ready to publish.")
         return 0
     secret = os.environ.get("DOCKERHUB_TOKEN") or getpass.getpass(f"Docker Hub access token for {NAMESPACE}: ")
+    token = ""
     try:
-        token = call("POST", f"{HUB}/auth/token", {"identifier": NAMESPACE, "secret": secret})["access_token"]
+        token = call("POST", f"{HUB}/auth/token", {"identifier": NAMESPACE, "secret": secret.strip()})["access_token"]
         for repo, short in SHORT.items():
             url = f"{HUB}/repositories/{NAMESPACE}/{repo}/"
             call("PATCH", url, {"description": short, "full_description": page}, token)
@@ -70,7 +71,10 @@ def main() -> int:
                 return 1
             print(f"Updated https://hub.docker.com/r/{NAMESPACE}/{repo}")
     except urllib.error.HTTPError as e:
-        hint = " (the token needs Read, Write & Delete scope)" if e.code in (401, 403) else ""
+        hint = ""
+        if e.code in (401, 403):
+            hint = (" (signed in, but the token needs Read, Write & Delete scope)" if token else
+                    f" (sign-in failed: the token is wrong, expired or not from the {NAMESPACE} account)")
         print(f"Docker Hub refused the request: HTTP {e.code}{hint}", file=sys.stderr)
         return 1
     return 0
