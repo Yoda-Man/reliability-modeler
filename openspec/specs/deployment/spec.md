@@ -33,3 +33,10 @@ Every place that states the current version SHALL state the same one.
 #### Scenario: Version in all places
 - **WHEN** a release is prepared
 - **THEN** the engine, the UI package and all documents name the same version
+
+### Requirement: `latest` always names one complete release
+A release SHALL move the `latest` tag of either image only after both images of that release are published.
+
+#### Scenario: Interrupted release
+- **WHEN** publishing stops after the first image
+- **THEN** `latest` still names the previous release for both images

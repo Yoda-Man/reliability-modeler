@@ -4,7 +4,7 @@ Turn the errors you already collect in Sentry into reliability forecasts: MTBF, 
 
 <p align="center"><img src="docs/banner.png" alt="Reliability Modeler" width="900"></p>
 
-[![Version](https://img.shields.io/badge/version-2.17.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.17.1-blue)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docker Hub](https://img.shields.io/badge/docker-trustaldo%2Freliability--modeler--api-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/trustaldo/reliability-modeler-api)
 [![Python 3.15](https://img.shields.io/badge/python-3.15-3776AB?logo=python&logoColor=white)](https://www.python.org/)
@@ -95,7 +95,7 @@ docker compose ps        # both services should become "healthy"
 
 Open **http://localhost:3000** and sign in with `UI_USERNAME` (default `admin`) and `UI_PASSWORD`. Go to **Sentry**, enter your org and project, then **Pull & Analyze**.
 
-`docker compose` refuses to start if `RELIABILITY_API_KEY` or `UI_PASSWORD` is missing. Pin a release with `IMAGE_TAG=2.17.0` in `.env`.
+`docker compose` refuses to start if `RELIABILITY_API_KEY` or `UI_PASSWORD` is missing. Pin a release with `IMAGE_TAG=2.17.1` in `.env`.
 
 ## Architecture
 
@@ -253,7 +253,7 @@ Setup, credentials (`RM_URL`, `RM_USERNAME`, `RM_PASSWORD`, `RM_API_KEY`) and cl
 
 ## Development
 
-Python 3.15 and Node 22, matching the images.
+Python 3.15 and Node 26, matching the images.
 
 ```bash
 # Python

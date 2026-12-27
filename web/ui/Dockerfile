@@ -1,13 +1,13 @@
-# node:22-alpine pinned by multi-arch index digest (refresh with:
-#   docker buildx imagetools inspect node:22-alpine)
-FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS base
+# node:26-alpine pinned by multi-arch index digest (refresh with:
+#   docker buildx imagetools inspect node:26-alpine)
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS base
 
 # ── Dependencies ────────────────────────────────────────────────────────────
 FROM base AS deps
 RUN apk add --no-cache libc6-compat
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN npm ci --no-audit --no-fund --fetch-retries=5
 
 # ── Build ───────────────────────────────────────────────────────────────────
 FROM base AS builder

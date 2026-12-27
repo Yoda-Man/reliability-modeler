@@ -1,6 +1,6 @@
 # Reliability Modeler: User Manual
 
-Version 2.17.0
+Version 2.17.1
 
 ## 1. Introduction
 

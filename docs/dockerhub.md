@@ -21,7 +21,7 @@ Run both together. Browsers only ever talk to the UI.
 | [`trustaldo/reliability-modeler-ui`](https://hub.docker.com/r/trustaldo/reliability-modeler-ui) | Web dashboard, login and API proxy (Next.js) | 3000, published |
 | [`trustaldo/reliability-modeler-api`](https://hub.docker.com/r/trustaldo/reliability-modeler-api) | Analysis engine and REST/GraphQL API (FastAPI) | 8000, internal only |
 
-**Tags:** `latest` and one tag per release, such as `2.17.0`. Pin a release in production.
+**Tags:** `latest` and one tag per release, such as `2.17.1`. Pin a release in production.
 **Platforms:** `linux/amd64`, `linux/arm64`
 
 ## Quick start

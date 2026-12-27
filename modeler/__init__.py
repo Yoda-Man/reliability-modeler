@@ -4,4 +4,4 @@
 the API, Makefile and release tooling all read it from here.
 """
 
-__version__ = "2.17.0"
+__version__ = "2.17.1"

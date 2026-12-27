@@ -5,6 +5,17 @@ All notable changes to the **Reliability Modeler** project will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.17.1] - 2026-12-27
+
+### Changed
+- The UI runs on Node.js 26 (long-term support). React 19.3.1, Recharts 3.11.3, Lucide 1.96.0 and Tailwind CSS 4.3.5.
+- FastAPI 0.169.0, and refreshed base images. The MCP server uses `mcp` 2.4.1 and `httpx2` 2.18.2; run `pip install -r mcp_server/requirements.txt` again to update it.
+- Build and test tools: TypeScript 6, Vite 8, Vitest 5 and jsdom 31. This clears the advisories published for `cross-spawn`, `minimatch` and `vitest`, none of which are part of the images.
+
+### Fixed
+- `make push` and the release workflow move `latest` only after both images are published. An interrupted release no longer pairs the API of one version with the UI of another.
+- `make hub-docs` says whether Docker Hub rejected the token or its permissions, and ignores stray spaces around the token.
+
 ## [2.17.0] - 2026-12-27
 
 The specifications now also cover settings, backups, deployment, history, network queries and the documents themselves. 2.16.0 was never published to Docker Hub, so upgrading from 2.15.0 brings the changes of both.

@@ -19,7 +19,7 @@ concurrency:
 
 env:
   PYTHON_VERSION: "3.15"   # must match the API image (python:3.15-slim)
-  NODE_VERSION: "22"       # must match the UI image (node:22-alpine)
+  NODE_VERSION: "26"       # must match the UI image (node:26-alpine)
 
 jobs:
   python-unit:

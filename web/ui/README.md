@@ -91,5 +91,5 @@ docker run --rm -p 3000:3000 -e UI_PASSWORD=change-me \
   -e API_URL=http://api:8000 -e RELIABILITY_API_KEY=... reliability-modeler-ui
 ```
 
-The image is based on `node:22-alpine`, pinned by digest. It runs as the
+The image is based on `node:26-alpine`, pinned by digest. It runs as the
 non-root `nextjs` user. Its `HEALTHCHECK` probes `http://127.0.0.1:3000/healthz`.

@@ -69,12 +69,9 @@ jobs:
         env:
           NS: ${{ secrets.DOCKERHUB_USERNAME }}
           VERSION: ${{ needs.guard.outputs.version }}
-          TAG_LATEST: ${{ github.event_name == 'push' || inputs.tag_latest }}
         run: |
           for svc in api ui; do
-            t="docker.io/${NS}/reliability-modeler-${svc}:${VERSION}"
-            if [ "$TAG_LATEST" = "true" ]; then t="${t},docker.io/${NS}/reliability-modeler-${svc}:latest"; fi
-            echo "${svc}=${t}" >> "$GITHUB_OUTPUT"
+            echo "${svc}=docker.io/${NS}/reliability-modeler-${svc}:${VERSION}" >> "$GITHUB_OUTPUT"
           done
 
       - uses: docker/setup-qemu-action@v4
@@ -118,3 +115,14 @@ jobs:
           sbom: true
           cache-from: type=gha,scope=release-ui
           cache-to: type=gha,scope=release-ui,mode=max
+
+      # Only after both images are up, so :latest never pairs two releases.
+      - name: Move :latest
+        if: github.event_name == 'push' || inputs.tag_latest
+        env:
+          API: ${{ steps.tags.outputs.api }}
+          UI: ${{ steps.tags.outputs.ui }}
+        run: |
+          for image in "$API" "$UI"; do
+            docker buildx imagetools create -t "${image%:*}:latest" "$image"
+          done
